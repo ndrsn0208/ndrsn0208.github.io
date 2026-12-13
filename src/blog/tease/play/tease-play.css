@@ -1173,3 +1173,34 @@
 @media (max-width: 420px) {
   .tp-hide-xs { display: none !important; }
 }
+
+/* 5-HDRI room switcher (desktop pill + mobile Guide drawer strip) */
+.tp-room-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+.tp-room-strip-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+.tp-room-strip-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tp-room-strip-btns .tp-chip-btn[data-active='true'] {
+  background: #0f172a;
+  color: #fff;
+  border-color: #0f172a;
+}
+.tp-cam-group button[data-active='true'] {
+  background: #0f172a;
+  color: #fff;
+}

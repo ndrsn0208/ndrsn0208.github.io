@@ -308,3 +308,33 @@
   .tease-regimes-grid,
   .tease-streams-track { grid-template-columns: 1fr; }
 }
+
+/* 24-Pair Non-Typical vs Lure Example Switcher */
+.tease-pair-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+.tease-pair-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--site-rule);
+  background: var(--site-paper);
+  color: var(--site-muted);
+  font-size: var(--site-note);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.tease-pair-pill:hover {
+  border-color: var(--site-ink);
+  color: var(--site-ink);
+}
+.tease-pair-pill[data-active='true'] {
+  border-color: var(--site-accent);
+  background: color-mix(in srgb, var(--site-accent) 8%, var(--site-paper));
+  color: var(--site-ink);
+  font-weight: 500;
+}

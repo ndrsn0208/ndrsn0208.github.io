@@ -2,14 +2,33 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import {
   buildHdrEnvTexture,
-  loadAssetsManifest,
-  loadCyclesAssetGroup,
-  loadRoomHdrBuffer,
+  fetchQMesh,
+  getCyclesMaterial,
+  getPBRMaterial,
+  loadMaterialsManifest,
+  loadStudioHdrBuffer,
+  preloadAssemblyPackages,
 } from './qmesh'
-import type { ShowcasePair } from './types'
+import type { AtomShowcaseAsset, AtomShowcasePair } from './types'
 
-async function buildNormalizedCyclesModel(drawKey: string, onTex: () => void): Promise<THREE.Group> {
-  const grp = await loadCyclesAssetGroup(drawKey, onTex)
+async function buildAssetGroup(asset: AtomShowcaseAsset, onTex: () => void): Promise<THREE.Group> {
+  const pkgKeys: string[] = []
+  if (asset.pkg) pkgKeys.push(asset.pkg)
+  for (const ch of asset.chunks) {
+    const sep = ch.mesh.indexOf('::')
+    if (sep > 0) pkgKeys.push(ch.mesh.slice(0, sep))
+  }
+  await preloadAssemblyPackages(pkgKeys)
+
+  const grp = new THREE.Group()
+  const geos = await Promise.all(asset.chunks.map(ch => fetchQMesh(ch.mesh)))
+  asset.chunks.forEach((ch, idx) => {
+    const mat = ch.draw_meta
+      ? getCyclesMaterial(ch.draw_meta, onTex)
+      : getPBRMaterial(ch.mat, false, onTex)
+    const mesh = new THREE.Mesh(geos[idx], mat)
+    grp.add(mesh)
+  })
   const box = new THREE.Box3().setFromObject(grp)
   const center = box.getCenter(new THREE.Vector3())
   const sphere = box.getBoundingSphere(new THREE.Sphere())
@@ -23,7 +42,7 @@ async function buildNormalizedCyclesModel(drawKey: string, onTex: () => void): P
 }
 
 interface Props {
-  pair: ShowcasePair | null
+  pair: AtomShowcasePair | null
 }
 
 export default function AtomPair3D({ pair }: Props) {
@@ -88,16 +107,13 @@ export default function AtomPair3D({ pair }: Props) {
     const ro = new ResizeObserver(resize)
     ro.observe(wrap)
 
-    const io = new IntersectionObserver(
-      entries => {
-        inView = entries[0]?.isIntersecting ?? true
-        if (inView) dirty = true
-      },
-      { threshold: 0.05 },
-    )
+    const io = new IntersectionObserver(entries => {
+      inView = entries[0]?.isIntersecting ?? true
+      if (inView) dirty = true
+    }, { threshold: 0.05 })
     io.observe(wrap)
 
-    void loadRoomHdrBuffer('studio').then(buf => {
+    void loadStudioHdrBuffer().then(buf => {
       if (disposed) return
       const built = buildHdrEnvTexture(renderer, buf)
       envDisp = built.dispose
@@ -106,21 +122,19 @@ export default function AtomPair3D({ pair }: Props) {
       dirty = true
     })
 
-    void loadAssetsManifest()
+    void loadMaterialsManifest()
       .then(() =>
         Promise.all([
-          buildNormalizedCyclesModel(pair.working, mark),
-          buildNormalizedCyclesModel(pair.lure, mark),
+          pair.working ? buildAssetGroup(pair.working, mark) : Promise.resolve(null),
+          pair.lure ? buildAssetGroup(pair.lure, mark) : Promise.resolve(null),
         ]),
       )
       .then(([l, r]) => {
         if (disposed) return
         grpL = l
         grpR = r
-        grpL.rotation.y = 0.42
-        grpR.rotation.y = -0.35
-        scL.add(grpL)
-        scR.add(grpR)
+        if (grpL) { grpL.rotation.y = 0.45; scL.add(grpL) }
+        if (grpR) { grpR.rotation.y = -0.35; scR.add(grpR) }
         spinUntil = performance.now() + 7500
         dirty = true
       })
@@ -177,22 +191,20 @@ export default function AtomPair3D({ pair }: Props) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <div className="tease-atom-3d-stage" ref={wrapRef}>
+      <div ref={wrapRef} className="tease-atom-3d-stage">
         <canvas ref={canvasRef} className="tease-atom-3d-canvas" />
         <div className="tease-atom-3d-divider" aria-hidden="true" />
       </div>
-      {pair && (
-        <div className="tease-atom-3d-captions">
-          <div className="tease-atom-cap is-working">
-            <span className="tease-cap-k">Non-typical working object</span>
-            <strong>{pair.w_en}</strong>
-          </div>
-          <div className="tease-atom-cap is-lure">
-            <span className="tease-cap-k">Deceptive typical lure</span>
-            <strong>{pair.l_en}</strong>
-          </div>
+      <div className="tease-atom-3d-captions">
+        <div className="tease-atom-cap is-working">
+          <span className="tease-cap-k">Non-typical substitute · Works</span>
+          <strong>{pair?.working?.label_en ?? 'Loading…'}</strong>
         </div>
-      )}
+        <div className="tease-atom-cap">
+          <span className="tease-cap-k">Sabotaged typical · Fails</span>
+          <strong>{pair?.lure?.label_en ?? 'Loading…'}</strong>
+        </div>
+      </div>
     </div>
   )
 }

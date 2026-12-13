@@ -13,164 +13,196 @@ export type Verb =
   | 'hook'
   | 'tie'
 
-export interface KindMatProps {
-  transmission: number
-  roughness: number
-  ior: number
-  alpha: number
-  emissive_scale: number
-}
-
-export interface AssetBakeMeta {
-  /** Real world bounding extents [sx, sy, sz] in meters */
-  s: [number, number, number]
-  /** Per-mat-kind physical shading hints */
-  k: Record<string, KindMatProps>
-  /** Which 512px WebP texture channels exist */
-  f: {
-    rgb: boolean
-    orm: boolean
-    nrm: boolean
-    emi: boolean
-    tr: boolean
-  }
-  /** Emissive intensity multiplier from Blender Cycles bake */
-  es: number
-  /** GLB byte size */
-  b: number
-}
-
-export interface ItemSpecs {
-  pound_J: number | null
-  pry_Nm: number | null
-  cut_power: number | null
-  heat_C: number | null
-  watertight: boolean | null
-  vol_ml: number | null
-  holds_water_now: boolean
-  poke_m: number | null
-  poke_N: number | null
-  hook_m: number | null
-  tie_m: number | null
-  tie_N: number | null
-}
-
-export interface UniverseItem {
-  nid: string
-  oid: string
-  letter: string
+export interface DrawMeta {
   draw_key: string
-  en: string
-  zh: string
-  role: string
-  loc: string | null
-  crafted_from: string | null
-  crafted_by_atom: string | null
-  in_place_transform: boolean
-  pos_xy: [number, number]
-  yaw_deg: number
-  fixed: boolean
-  mass_kg: number
+  mat_kind: 'standard' | 'glass' | 'ice' | 'liquid' | 'flame' | 'film' | string
+  has_rgb?: boolean
+  has_orm?: boolean
+  has_nrm?: boolean
+  has_emi?: boolean
+  has_tr?: boolean
+  alpha?: number
+  roughness?: number
+  transmission?: number
+  ior?: number
+  emissive_scale?: number
+}
+
+export interface ChunkMeta {
+  name: string
   mat: string
-  size_m: [number, number, number]
-  specs: ItemSpecs
+  mesh: string
+  draw_meta?: DrawMeta
 }
 
-export interface UniversePlace {
-  nid: string
-  pid: string
+export interface BodyMeta {
+  body: string
+  asm_id: string
+  part_id: string
+  motion: 'static' | 'free' | 'hinge' | string
+  detachable_role?: string | null
+  wettable?: boolean
+  tags?: string[]
+  mass_kg: number
+  chunks: ChunkMeta[]
+}
+
+export interface AssemblyCapabilities {
+  mass_kg?: number
+  impact_efficiency?: number
+  yield_torque_nm?: number
+  pry_efficiency?: number
+  hardness_mohs?: number
+  is_sharp?: boolean
+  is_heat?: boolean
+  heat_source_c?: number
+  waterproof?: boolean
+  drain_holes?: boolean
+  is_water_source?: boolean
+  is_hook?: boolean
+  is_rope?: boolean
+  lashable?: boolean
+  can_pry?: boolean
+  length_m?: number
+  rope_mat?: string
+  shelf_z?: number
+  gap_h?: number
+  bore_d?: number
+  is_container?: boolean
+  is_target_mech?: boolean
+  [key: string]: unknown
+}
+
+export interface AssemblyMeta {
+  asm_id: string
+  pkg?: string
   letter: string
-  draw_before: string
-  draw_after: string
-  en: string
-  zh: string
+  label: string
+  label_en: string
+  label_zh: string
+  category: string
+  description: string
+  capabilities: AssemblyCapabilities
+  tip_local: [number, number, number]
+  hosted_in: string | null
+  hosts: string[]
+}
+
+export interface HingeMeta {
+  local_pos: [number, number, number]
+  joint_pos: [number, number, number]
+  joint_axis: [number, number, number]
+  joint_range: [number, number]
+}
+
+export interface BondMeta {
+  asm_id: string
   kind: string
-  is_do_goal: boolean
-  pos_xy: [number, number]
-  yaw_deg: number
-  slot_seen: boolean
-  hand_constraint: string
-  hand_max_z: number | null
-  fluid_mode: string | null
-  break_J: number | null
-  pry_Nm: number | null
-  cut_res: number | null
-  melt_C: number | null
-  ignite_C: number | null
-  hook_reach_m: number | null
-  poke_reach_m: number | null
-  tie_len_m: number | null
+  part_b: string
+  strength: number
 }
 
-export interface PlanStep {
-  step?: number
-  atom: string
-  call: string[]
-  tool_oid?: string
-  target_pid?: string
+export interface VesselRenderInfo {
+  kind: 'box_basin' | 'cylinder' | string
+  hx?: number
+  hy?: number
+  r_in?: number
+  z_floor: number
+  fill_z: number
+  count: number
+  wetness?: number
 }
 
-export interface LashCompatEntry {
-  tip: string
-  ext: string
-  place: string
-  atom: string
+export interface InitFrame {
+  poses: Record<string, number[]>
+  hand: number[]
+  panda: {
+    rail_x: number
+    rail_y: number
+    links: Record<string, number[]>
+  } | null
+  fluid_b64: string
+  fluid_n: number
+  fluid_state: {
+    vessels?: Record<string, VesselRenderInfo>
+  }
+  unlocked: Record<string, boolean>
+  hosted_now: Record<string, string>
 }
 
-export interface UniverseSceneManifest {
+export interface GoalCondition {
+  kind: string
+  target: string
+  [key: string]: unknown
+}
+
+export interface DemoAction {
+  action: string
+  tool?: string
+  target?: string
+  extra?: string
+  label?: string
+}
+
+export interface PlaySceneManifest {
   scene_id: string
-  slug: string
-  level: 'sandbox' | 'atom' | 'composite' | 'stream' | string
-  subtype: string
-  k: number
-  atoms: string[]
-  is_negative: boolean
+  title: string
   title_en: string
   title_zh: string
+  subtitle: string
+  goal_desc: string
   goal_en: string
-  goal_type: 'fetch' | 'do' | string
-  goal_item: string | null
-  goal_place: string | null
-  goal_target: string | null
+  goal_zh: string
+  split: 'sandbox' | 'atom' | 'composite' | string
+  subtype: string
+  family: string
+  k_steps: number
   hand_max_z: number
-  water: { pos_xy: [number, number]; letter: string } | null
-  items: UniverseItem[]
-  places: UniversePlace[]
-  compat: Record<string, Record<string, string[]>>
-  lash_compat: LashCompatEntry[]
-  plan: PlanStep[]
+  is_negative: boolean
+  camera: {
+    pos: [number, number, number]
+    target: [number, number, number]
+  }
+  packages?: string[]
+  assemblies: AssemblyMeta[]
+  bodies: BodyMeta[]
+  vessels: Record<string, { kind: string; params: Record<string, unknown> }>
+  hinges: Record<string, HingeMeta>
+  bonds: BondMeta[]
+  hosted_in: Record<string, string>
+  goal_conditions: GoalCondition[]
+  demo_actions: DemoAction[]
+  lure_actions: DemoAction[]
+  init_frame: InitFrame
 }
 
 export interface CatalogSceneEntry {
   scene_id: string
   slug: string
-  level: string
+  split: string
   subtype: string
-  k: number
-  atoms: string[]
+  family: string
+  k_steps: number
   is_negative: boolean
+  atoms: string[]
   title_en: string
   title_zh: string
   goal_en: string
+  goal_zh: string
   hand_max_z: number
+  bytes_gz: number
 }
 
 export interface PlayCatalogIndex {
   version: string
+  full_benchmark_stats: Record<string, number>
   playable_count: number
-  distinct_objects: number
-  distinct_items: number
-  distinct_places: number
-  distinct_bakes: number
-  stream_count: number
-  rooms: RoomName[]
+  stream_count?: number
   scenes: CatalogSceneEntry[]
 }
 
 export interface ContinualStage {
   stage: number
-  new_atom: string
-  atoms: string[]
   title_en: string
   title_zh: string
   table_ids: string[]
@@ -178,7 +210,6 @@ export interface ContinualStage {
 
 export interface ContinualStream {
   stream_id: string
-  lead_atom: string
   title_en: string
   title_zh: string
   stages: ContinualStage[]
@@ -188,41 +219,48 @@ export interface ContinualStreamsManifest {
   streams: ContinualStream[]
 }
 
-export interface ShowcasePair {
-  atom: string
-  working: string
-  lure: string
-  w_en: string
-  l_en: string
-  req: string
-  why_w: string
-  why_l: string
+export interface ActionHistoryItem {
+  turn: number
+  verb: string
+  summary_en: string
+  summary_zh: string
+  ok: boolean
+  impulseNs?: number
+  torqueNm?: number
+  tempC?: number
 }
 
-export interface InspectableEntity {
-  nid: string
-  letter: string
-  kind: 'item' | 'place' | 'water'
-  en: string
-  zh: string
-  drawKey: string
-  item?: UniverseItem
-  place?: UniversePlace
-  hosts: UniverseItem[]
-  unlocked: boolean
+export interface AtomShowcaseAsset {
+  asm_id: string
+  pkg?: string
+  label_en: string
+  label_zh: string
+  description: string
+  capabilities: AssemblyCapabilities
+  chunks: ChunkMeta[]
+}
+
+export interface AtomShowcasePair {
+  atom: string
+  req?: string
+  why_w?: string
+  why_l?: string
+  working: AtomShowcaseAsset
+  lure: AtomShowcaseAsset
 }
 
 export interface ProjectedBadge {
-  nid: string
+  asm_id: string
   letter: string
   label_en: string
   label_zh: string
   x: number
   y: number
   visible: boolean
-  kind: 'item' | 'place' | 'water'
+  hosted: boolean
   hostsCount: number
   unlocked: boolean
+  isWaterSource: boolean
 }
 
 export interface ActionFeedback {
@@ -231,14 +269,7 @@ export interface ActionFeedback {
   text_en: string
   text_zh: string
   goalDone: boolean
-  metricLabel?: string
-}
-
-export interface ActionHistoryItem {
-  turn: number
-  verb: string
-  summary_en: string
-  summary_zh: string
-  ok: boolean
-  metricLabel?: string
+  tempC?: number
+  impulseNs?: number
+  torqueNm?: number
 }
