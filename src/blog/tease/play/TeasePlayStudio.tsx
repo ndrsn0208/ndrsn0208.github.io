@@ -5,18 +5,18 @@ import { PLAY_BASE } from './qmesh'
 import type {
   ActionFeedback,
   ActionHistoryItem,
-  AssemblyMeta,
   CatalogSceneEntry,
   ContinualStreamsManifest,
   Lang,
   PlayCatalogIndex,
-  PlaySceneManifest,
   ProjectedBadge,
+  RoomName,
+  UniverseSceneManifest,
   Verb,
 } from './types'
 import './tease-play.css'
 
-const PROGRESS_KEY = 'tease_v3_web_progress_v1'
+const PROGRESS_KEY = 'tease_v4_universe_progress'
 
 interface ProgressEntry {
   turns: number
@@ -37,16 +37,24 @@ const VERB_LABELS: Record<Verb, { en: string; zh: string }> = {
 
 const ALL_VERBS: Verb[] = ['auto', 'pound', 'pry', 'cut', 'heat', 'contain', 'poke', 'hook', 'tie']
 
+const ROOM_OPTIONS: Array<{ id: RoomName; en: string; zh: string }> = [
+  { id: 'studio', en: 'Studio', zh: '影棚' },
+  { id: 'interior', en: 'Interior', zh: '室内' },
+  { id: 'courtyard', en: 'Courtyard', zh: '庭院' },
+  { id: 'forest', en: 'Forest', zh: '森林' },
+  { id: 'sunrise', en: 'Sunrise', zh: '晨光' },
+]
+
 const ATOM_FAMILIES = [
   { id: 'all', en: 'All atoms', zh: '全部原子' },
   { id: 'pound', en: 'Pound', zh: '砸碎' },
   { id: 'pry', en: 'Pry', zh: '撬开' },
-  { id: 'cut_strap', en: 'Cut', zh: '切割' },
+  { id: 'cut', en: 'Cut', zh: '切割' },
   { id: 'heat', en: 'Heat', zh: '加热' },
   { id: 'contain', en: 'Contain', zh: '盛水' },
-  { id: 'poke_direct', en: 'Poke', zh: '戳出' },
-  { id: 'hook_low', en: 'Hook', zh: '勾取' },
-  { id: 'tie_hook_high', en: 'Tie & Reach', zh: '捆绑延长' },
+  { id: 'poke', en: 'Poke', zh: '戳出' },
+  { id: 'hook', en: 'Hook', zh: '勾取' },
+  { id: 'tie', en: 'Tie', zh: '捆绑' },
 ] as const
 
 const K_FILTERS = ['all', '2', '3', '4', '5', '6', '7', '8'] as const
@@ -81,11 +89,16 @@ export default function TeasePlayStudio() {
   const engineRef = useRef<TeaseWorkbench3D | null>(null)
 
   const [lang, setLang] = useState<Lang>('en')
+  const [room, setRoom] = useState<RoomName>(() => {
+    const r = searchParams.get('room') as RoomName | null
+    return r && ROOM_OPTIONS.some(x => x.id === r) ? r : 'studio'
+  })
   const [catalog, setCatalog] = useState<PlayCatalogIndex | null>(null)
   const [streams, setStreams] = useState<ContinualStreamsManifest | null>(null)
-  const [activeSceneId, setActiveSceneId] = useState<string>(searchParams.get('scene') || 'atom/contain/00_S')
+  const [activeSceneId, setActiveSceneId] = useState<string>(searchParams.get('scene') || 'sandbox/all_8_atoms')
   const [activeStreamId, setActiveStreamId] = useState<string | null>(searchParams.get('stream'))
-  const [manifest, setManifest] = useState<PlaySceneManifest | null>(null)
+  const [manifest, setManifest] = useState<UniverseSceneManifest | null>(null)
+  const [stateTick, setStateTick] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
 
@@ -108,6 +121,7 @@ export default function TeasePlayStudio() {
   const [atomFamily, setAtomFamily] = useState<string>('all')
   const [atomSign, setAtomSign] = useState<'all' | 'pos' | 'neg'>('all')
   const [kFilter, setKFilter] = useState<string>('all')
+  const [subtypeFilter, setSubtypeFilter] = useState<'all' | 'craft_use' | 'reach_lash' | 'standard'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleLimit, setVisibleLimit] = useState(48)
   const [selectedStreamIdx, setSelectedStreamIdx] = useState(0)
@@ -115,13 +129,7 @@ export default function TeasePlayStudio() {
   const [guideOpen, setGuideOpen] = useState(false)
   const [guideTab, setGuideTab] = useState<'objects' | 'log' | 'solution'>('objects')
   const [hintRevealed, setHintRevealed] = useState(false)
-  const [inspectAsmId, setInspectAsmId] = useState<string | null>(null)
-
-  const asmById = useMemo(() => {
-    const m = new Map<string, AssemblyMeta>()
-    if (manifest) for (const a of manifest.assemblies) m.set(a.asm_id, a)
-    return m
-  }, [manifest])
+  const [inspectNid, setInspectNid] = useState<string | null>(null)
 
   const sceneById = useMemo(() => {
     const m = new Map<string, CatalogSceneEntry>()
@@ -129,7 +137,7 @@ export default function TeasePlayStudio() {
     return m
   }, [catalog])
 
-  // Load full 455-table index + 8 continual streams manifest
+  // Load full 773-table index + 8 continual streams manifest
   useEffect(() => {
     let alive = true
     void Promise.all([
@@ -144,7 +152,7 @@ export default function TeasePlayStudio() {
         if (requested && idx.scenes.some(s => s.scene_id === requested)) {
           setActiveSceneId(requested)
         } else if (!idx.scenes.some(s => s.scene_id === activeSceneId)) {
-          setActiveSceneId(idx.scenes[0]?.scene_id ?? 'atom/contain/00_S')
+          setActiveSceneId(idx.scenes[0]?.scene_id ?? 'sandbox/all_8_atoms')
         }
       })
       .catch(err => console.error('Failed to load TEASE catalog:', err))
@@ -152,37 +160,47 @@ export default function TeasePlayStudio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const handleSelectAsm = useCallback((asmId: string) => {
+  const handleSelectNid = useCallback((nid: string) => {
     setSlotA(prevA => {
-      if (prevA === asmId) return null
-      if (!prevA) return asmId
+      if (prevA === nid) return null
+      if (!prevA) return nid
       setSlotB(prevB => {
-        if (prevB === asmId) return null
-        if (!prevB) return asmId
-        setSlotC(prevC => (prevC === asmId ? null : asmId))
+        if (prevB === nid) return null
+        if (!prevB) return nid
+        setSlotC(prevC => (prevC === nid ? null : nid))
         return prevB
       })
       return prevA
     })
   }, [])
 
-  const handleSelectAsmRef = useRef(handleSelectAsm)
-  handleSelectAsmRef.current = handleSelectAsm
+  const handleSelectNidRef = useRef(handleSelectNid)
+  handleSelectNidRef.current = handleSelectNid
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const engine = new TeaseWorkbench3D(canvas, {
       onBadgesUpdate: setBadges,
-      onSelectObject: id => handleSelectAsmRef.current(id),
-      onInspectObject: id => setInspectAsmId(id),
+      onSelectObject: id => handleSelectNidRef.current(id),
+      onInspectObject: id => setInspectNid(id),
+      onStateChange: () => setStateTick(t => t + 1),
       onReady: () => setLoading(false),
     })
     engineRef.current = engine
+    if (room !== 'studio') {
+      void engine.setRoom(room)
+    }
     return () => {
       engine.dispose()
       engineRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleRoomChange = useCallback((nextRoom: RoomName) => {
+    setRoom(nextRoom)
+    void engineRef.current?.setRoom(nextRoom)
   }, [])
 
   useEffect(() => {
@@ -201,7 +219,7 @@ export default function TeasePlayStudio() {
     setFeedback(null)
     setHistory([])
     setHintRevealed(false)
-    setInspectAsmId(null)
+    setInspectNid(null)
     setMissionExpanded(false)
 
     engineRef.current
@@ -229,56 +247,68 @@ export default function TeasePlayStudio() {
   useEffect(() => {
     const engine = engineRef.current
     if (!engine) return
-    if (inspectAsmId && inspCanvasRef.current) {
+    if (inspectNid && inspCanvasRef.current) {
       engine.attachInspectorCanvas(inspCanvasRef.current)
-      void engine.showInInspector(inspectAsmId)
+      void engine.showInInspector(inspectNid)
     } else {
       void engine.showInInspector(null)
       engine.attachInspectorCanvas(null)
     }
-  }, [inspectAsmId])
+  }, [inspectNid])
 
-  const selectScene = useCallback((sceneId: string, streamId: string | null = null) => {
-    setActiveSceneId(sceneId)
-    setActiveStreamId(streamId)
-    const params: Record<string, string> = { scene: sceneId }
-    if (streamId) params.stream = streamId
-    setSearchParams(params, { replace: true })
-    setGalleryOpen(false)
-  }, [setSearchParams])
+  const selectScene = useCallback(
+    (sceneId: string, streamId: string | null = null) => {
+      setActiveSceneId(sceneId)
+      setActiveStreamId(streamId)
+      const params: Record<string, string> = { scene: sceneId }
+      if (streamId) params.stream = streamId
+      setSearchParams(params, { replace: true })
+      setGalleryOpen(false)
+    },
+    [setSearchParams],
+  )
 
-  // Active continual stream context (if user launched from Continual Streams tab)
   const activeStreamContext = useMemo(() => {
     if (!activeStreamId || !streams) return null
     const st = streams.streams.find(s => s.stream_id === activeStreamId)
     if (!st) return null
-    const flat = st.stages.flatMap(sg => sg.table_ids.map((tid, idx) => ({ stage: sg.stage, stageTitleEn: sg.title_en, stageTitleZh: sg.title_zh, tid, posInStage: idx + 1, stageLen: sg.table_ids.length })))
+    const flat = st.stages.flatMap(sg =>
+      sg.table_ids.map((tid, idx) => ({
+        stage: sg.stage,
+        stageTitleEn: sg.title_en,
+        stageTitleZh: sg.title_zh,
+        tid,
+        posInStage: idx + 1,
+        stageLen: sg.table_ids.length,
+      })),
+    )
     const curIdx = flat.findIndex(item => item.tid === activeSceneId)
     return { stream: st, flat, curIdx }
   }, [activeStreamId, streams, activeSceneId])
 
-  const recordOutcome = useCallback((res: ActionFeedback, nextTurns: number) => {
-    setFeedback(res)
-    setHistory(prev => [
-      {
-        turn: nextTurns,
-        verb: res.action,
-        summary_en: res.text_en,
-        summary_zh: res.text_zh,
-        ok: res.ok,
-        impulseNs: res.impulseNs,
-        torqueNm: res.torqueNm,
-        tempC: res.tempC,
-      },
-      ...prev,
-    ])
-    if (res.goalDone && manifest) {
-      setSolved(true)
-      const next = { ...progress, [manifest.scene_id]: { turns: nextTurns, seconds: elapsedSec } }
-      setProgress(next)
-      writeProgress(next)
-    }
-  }, [elapsedSec, manifest, progress])
+  const recordOutcome = useCallback(
+    (res: ActionFeedback, nextTurns: number) => {
+      setFeedback(res)
+      setHistory(prev => [
+        {
+          turn: nextTurns,
+          verb: res.action,
+          summary_en: res.text_en,
+          summary_zh: res.text_zh,
+          ok: res.ok,
+          metricLabel: res.metricLabel,
+        },
+        ...prev,
+      ])
+      if (res.goalDone && manifest) {
+        setSolved(true)
+        const next = { ...progress, [manifest.scene_id]: { turns: nextTurns, seconds: elapsedSec } }
+        setProgress(next)
+        writeProgress(next)
+      }
+    },
+    [elapsedSec, manifest, progress],
+  )
 
   const handleRun = useCallback(async () => {
     const engine = engineRef.current
@@ -318,68 +348,72 @@ export default function TeasePlayStudio() {
     setHistory([])
   }, [])
 
-  const handlePlayDemoStep = useCallback(async (stepIdx: number) => {
-    const engine = engineRef.current
-    if (!engine || !manifest || busy) return
-    const step = manifest.demo_actions[stepIdx]
-    if (!step) return
-    if (step.action === 'none') {
-      await handleNone()
-      return
-    }
-    if (!step.tool || !step.target) return
-    setBusy(true)
-    const nextTurns = turns + 1
-    setTurns(nextTurns)
-    const v = (['pound', 'pry', 'cut', 'heat', 'contain', 'poke', 'hook', 'tie'].includes(step.action)
-      ? step.action
-      : 'auto') as Verb
-    const res = await engine.executeAction(v, step.tool, step.target, step.extra ?? null)
-    setBusy(false)
-    recordOutcome(res, nextTurns)
-  }, [busy, handleNone, manifest, recordOutcome, turns])
+  const handlePlayPlanStep = useCallback(
+    async (stepIdx: number) => {
+      const engine = engineRef.current
+      if (!engine || !manifest || busy) return
+      const step = manifest.plan[stepIdx]
+      if (!step) return
+      const call = step.call ?? []
+      if (step.atom === 'none' || call[0] === 'none') {
+        await handleNone()
+        return
+      }
+      const args = call.slice(1).map(letCode => engine.getNidByLetter(letCode)).filter(Boolean) as string[]
+      if (args.length < 2) return
+      setBusy(true)
+      const nextTurns = turns + 1
+      setTurns(nextTurns)
+      const v = (['pound', 'pry', 'cut', 'heat', 'contain', 'poke', 'hook', 'tie'].includes(step.atom)
+        ? step.atom
+        : 'auto') as Verb
+      const res = await engine.executeAction(v, args[0], args[1], args[2] ?? null)
+      setBusy(false)
+      recordOutcome(res, nextTurns)
+    },
+    [busy, handleNone, manifest, recordOutcome, turns],
+  )
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (inspectAsmId) setInspectAsmId(null)
+        if (inspectNid) setInspectNid(null)
         else if (galleryOpen) setGalleryOpen(false)
         else if (guideOpen) setGuideOpen(false)
         else { setSlotA(null); setSlotB(null); setSlotC(null) }
-      } else if (e.key === 'Enter' && slotA && slotB && !busy && !galleryOpen && !inspectAsmId) {
+      } else if (e.key === 'Enter' && slotA && slotB && !busy && !galleryOpen && !inspectNid) {
         void handleRun()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [busy, galleryOpen, guideOpen, handleRun, inspectAsmId, slotA, slotB])
+  }, [busy, galleryOpen, guideOpen, handleRun, inspectNid, slotA, slotB])
 
   const filteredScenes = useMemo(() => {
     if (!catalog) return []
     const q = searchQuery.trim().toLowerCase()
     return catalog.scenes.filter(s => {
-      if (galleryTab === 'sandbox' && s.split !== 'sandbox') return false
+      if (galleryTab === 'sandbox' && s.level !== 'sandbox') return false
       if (galleryTab === 'atom') {
-        if (s.split !== 'atom') return false
-        if (atomFamily !== 'all' && s.family !== atomFamily) return false
+        if (s.level !== 'atom') return false
+        if (atomFamily !== 'all' && !s.atoms.includes(atomFamily)) return false
         if (atomSign === 'pos' && s.is_negative) return false
         if (atomSign === 'neg' && !s.is_negative) return false
       }
       if (galleryTab === 'composite') {
-        if (!s.split.startsWith('composite')) return false
-        if (kFilter !== 'all' && String(s.k_steps) !== kFilter) return false
+        if (s.level !== 'composite') return false
+        if (kFilter !== 'all' && String(s.k) !== kFilter) return false
+        if (subtypeFilter !== 'all' && s.subtype !== subtypeFilter) return false
       }
       if (q) {
-        const hay = `${s.scene_id} ${s.title_en} ${s.title_zh} ${s.goal_en} ${s.goal_zh}`.toLowerCase()
+        const hay = `${s.scene_id} ${s.title_en} ${s.title_zh} ${s.goal_en} ${s.atoms.join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [atomFamily, atomSign, catalog, galleryTab, kFilter, searchQuery])
+  }, [atomFamily, atomSign, catalog, galleryTab, kFilter, subtypeFilter, searchQuery])
 
-  // Reset pagination when filter changes
-  useEffect(() => { setVisibleLimit(48) }, [galleryTab, atomFamily, atomSign, kFilter, searchQuery])
+  useEffect(() => { setVisibleLimit(48) }, [galleryTab, atomFamily, atomSign, kFilter, subtypeFilter, searchQuery])
 
   const { prevSceneId, nextSceneId } = useMemo(() => {
     if (activeStreamContext && activeStreamContext.curIdx >= 0) {
@@ -404,16 +438,34 @@ export default function TeasePlayStudio() {
     return catalog.scenes.filter(s => Boolean(progress[s.scene_id])).length
   }, [catalog, progress])
 
-  const inspAsm = inspectAsmId ? asmById.get(inspectAsmId) ?? null : null
-  const slotAAsm = slotA ? asmById.get(slotA) : null
-  const slotBAsm = slotB ? asmById.get(slotB) : null
-  const slotCAsm = slotC ? asmById.get(slotC) : null
-  const inspectCandidateId = slotC || slotB || slotA
+  const allEntities = useMemo(() => {
+    void stateTick
+    return engineRef.current?.getAllEntities() ?? []
+  }, [manifest, stateTick])
+
+  const entByNid = useMemo(() => {
+    const m = new Map(allEntities.map(e => [e.nid, e]))
+    return m
+  }, [allEntities])
+
+  const inspEnt = inspectNid ? entByNid.get(inspectNid) ?? null : null
+  const slotAEnt = slotA ? entByNid.get(slotA) : null
+  const slotBEnt = slotB ? entByNid.get(slotB) : null
+  const slotCEnt = slotC ? entByNid.get(slotC) : null
+  const inspectCandidateId = [slotC, slotB, slotA].find(id => id && id !== 'water') ?? null
 
   const effectiveAutoVerb: Verb | null = useMemo(() => {
+    void stateTick
     if (verb !== 'auto' || !slotA || !slotB || !engineRef.current) return null
     return engineRef.current.resolveAutoVerb(slotA, slotB, slotC)
-  }, [verb, slotA, slotB, slotC])
+  }, [verb, slotA, slotB, slotC, stateTick])
+
+  const needsSlotC = Boolean(
+    slotCEnt ||
+    verb === 'tie' ||
+    (slotAEnt?.item?.specs.tie_N ?? 0) >= 18 ||
+    slotB === 'water',
+  )
 
   return (
     <div className="tp-root" data-busy={busy ? 'true' : undefined}>
@@ -421,15 +473,15 @@ export default function TeasePlayStudio() {
 
       {/* Projected 3D Object Badges */}
       {!cleanMode && (
-        <div className="tp-badges" aria-hidden={galleryOpen || Boolean(inspectAsmId)}>
+        <div className="tp-badges" aria-hidden={galleryOpen || Boolean(inspectNid)}>
           {badges.map(b => {
             if (!b.visible) return null
             const role =
-              b.asm_id === slotA ? 'slot-a' : b.asm_id === slotB ? 'slot-b' : b.asm_id === slotC ? 'slot-c' : ''
+              b.nid === slotA ? 'slot-a' : b.nid === slotB ? 'slot-b' : b.nid === slotC ? 'slot-c' : ''
             const name = lang === 'en' ? b.label_en : b.label_zh
             return (
               <div
-                key={b.asm_id}
+                key={b.nid}
                 className={`tp-badge ${role}`}
                 style={{ transform: `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px) translate(-50%, -100%)` }}
               >
@@ -437,24 +489,26 @@ export default function TeasePlayStudio() {
                   type="button"
                   className="tp-badge-main"
                   title={name}
-                  onClick={() => handleSelectAsm(b.asm_id)}
-                  onDoubleClick={() => setInspectAsmId(b.asm_id)}
+                  onClick={() => handleSelectNid(b.nid)}
+                  onDoubleClick={() => b.kind !== 'water' && setInspectNid(b.nid)}
                 >
                   <span className="tp-badge-letter">{b.letter}</span>
                   {b.hostsCount > 0 && !b.unlocked && <span className="tp-badge-dot" aria-label="Sealed container" />}
                 </button>
-                <button
-                  type="button"
-                  className="tp-badge-inspect"
-                  title={lang === 'en' ? `Inspect ${b.label_en} (360°)` : `360° 检视 ${b.label_zh}`}
-                  aria-label={`Inspect ${b.label_en}`}
-                  onClick={() => setInspectAsmId(b.asm_id)}
-                >
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                    <circle cx="7" cy="7" r="5" />
-                    <path d="M11 11l3.5 3.5" strokeLinecap="round" />
-                  </svg>
-                </button>
+                {b.kind !== 'water' && (
+                  <button
+                    type="button"
+                    className="tp-badge-inspect"
+                    title={lang === 'en' ? `Inspect ${b.label_en} (360°)` : `360° 检视 ${b.label_zh}`}
+                    aria-label={`Inspect ${b.label_en}`}
+                    onClick={() => setInspectNid(b.nid)}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                      <circle cx="7" cy="7" r="5" />
+                      <path d="M11 11l3.5 3.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
               </div>
             )
           })}
@@ -471,14 +525,10 @@ export default function TeasePlayStudio() {
                 <span aria-hidden="true">←</span>
                 <span className="tp-hide-xs">TEASE</span>
               </Link>
-              <button
-                type="button"
-                className="tp-pill tp-gallery-btn"
-                onClick={() => { setGalleryOpen(true) }}
-              >
+              <button type="button" className="tp-pill tp-gallery-btn" onClick={() => setGalleryOpen(true)}>
                 <span>{lang === 'en' ? 'Tables' : '题库'}</span>
                 <span className="tp-count">
-                  {solvedCount}/{catalog?.playable_count ?? 455}
+                  {solvedCount}/{catalog?.playable_count ?? 773}
                 </span>
               </button>
               <button
@@ -493,13 +543,28 @@ export default function TeasePlayStudio() {
                     ? 'Streams (8×8)'
                     : '持续流 (8×8)'}
               </button>
-              <span className="tp-dev-tag tp-hide-md" title="TEASE v3 is under active development">
+              <span className="tp-dev-tag tp-hide-lg" title="TEASE is under active development">
                 <span className="tp-dev-dot" />
-                {lang === 'en' ? 'Under Development' : '开发中'}
+                {lang === 'en'
+                  ? `Under Development · ${catalog?.distinct_objects ?? 854} Cycles Objects`
+                  : `开发中 · ${catalog?.distinct_objects ?? 854} 件真实资产`}
               </span>
             </div>
 
             <div className="tp-top-right">
+              <select
+                className="tp-room-select tp-hide-sm"
+                aria-label="Blender Cycles HDRI lighting room"
+                value={room}
+                onChange={e => handleRoomChange(e.target.value as RoomName)}
+              >
+                {ROOM_OPTIONS.map(r => (
+                  <option key={r.id} value={r.id}>
+                    {lang === 'en' ? `HDRI: ${r.en}` : `光照: ${r.zh}`}
+                  </option>
+                ))}
+              </select>
+
               <div className="tp-nav-arrows tp-hide-sm">
                 <button
                   type="button"
@@ -554,7 +619,7 @@ export default function TeasePlayStudio() {
             </div>
           </header>
 
-          {/* Row 2: Mission Card (in flex flow — zero overlap on mobile!) */}
+          {/* Row 2: Mission Card */}
           {manifest && (
             <section
               className="tp-mission"
@@ -565,12 +630,12 @@ export default function TeasePlayStudio() {
                 <div className="tp-mission-meta">
                   <span className="tp-scene-id">{manifest.scene_id}</span>
                   <span className="tp-scene-title">{lang === 'en' ? manifest.title_en : manifest.title_zh}</span>
-                  {manifest.hand_max_z < 0.55 && (
+                  {manifest.hand_max_z <= 0.48 && (
                     <span className="tp-chip tp-chip-cyan">
                       ≤ {Math.round(manifest.hand_max_z * 100)} cm
                     </span>
                   )}
-                  {manifest.k_steps > 1 && <span className="tp-chip">k={manifest.k_steps}</span>}
+                  {manifest.k > 1 && <span className="tp-chip">k={manifest.k}</span>}
                   {manifest.is_negative && <span className="tp-chip tp-chip-amber">None()?</span>}
                 </div>
                 <button
@@ -581,15 +646,24 @@ export default function TeasePlayStudio() {
                   {missionExpanded ? '▴' : '▾'}
                 </button>
               </div>
-              <p className="tp-mission-goal">{lang === 'en' ? manifest.goal_en : manifest.goal_zh}</p>
+              <p className="tp-mission-goal">{manifest.goal_en}</p>
               {missionExpanded && (
                 <div className="tp-mission-mobile-tools tp-show-sm">
+                  <select
+                    className="tp-mobile-room-select"
+                    aria-label="HDRI room"
+                    value={room}
+                    onChange={e => handleRoomChange(e.target.value as RoomName)}
+                  >
+                    {ROOM_OPTIONS.map(r => (
+                      <option key={r.id} value={r.id}>
+                        {lang === 'en' ? `HDRI: ${r.en}` : `光照: ${r.zh}`}
+                      </option>
+                    ))}
+                  </select>
                   <button type="button" onClick={() => engineRef.current?.setCameraPreset('default')}>3/4</button>
                   <button type="button" onClick={() => engineRef.current?.setCameraPreset('top')}>
                     {lang === 'en' ? 'Top' : '俯视'}
-                  </button>
-                  <button type="button" onClick={() => engineRef.current?.setCameraPreset('front')}>
-                    {lang === 'en' ? 'Front' : '正视'}
                   </button>
                   <button type="button" onClick={handleReset}>{lang === 'en' ? 'Reset' : '重置'}</button>
                   {nextSceneId && (
@@ -601,16 +675,15 @@ export default function TeasePlayStudio() {
               )}
               <p className="tp-mission-tip tp-hide-sm">
                 {lang === 'en'
-                  ? 'Tap objects A → B (3 for Tie) · Click 360° or double-click any object to inspect · Drag to orbit.'
-                  : '单击选工具 A → 目标 B（捆绑选 3 个）· 点 360° 或双击检视细节 · 拖拽旋转视角。'}
+                  ? 'Tap Tool A → Target B (3 slots for Tie / Water) · Click 360° or double-click any object to inspect · Drag to orbit.'
+                  : '单击选工具 A → 目标 B（捆绑或水槽可选 3 槽）· 点 360° 或双击检视真实材质 · 拖拽旋转视角。'}
               </p>
             </section>
           )}
 
-          {/* Middle Flexible Stage Area (100% pass-through pointer-events!) */}
           <div className="tp-stage-spacer" />
 
-          {/* Bottom Stack: Solved Card + Telemetry Toast + Thumb-Friendly Action Dock */}
+          {/* Bottom Stack: Solved Card + Telemetry Toast + Action Dock */}
           <div className="tp-bottom-stack">
             {solved && (
               <div className="tp-solved-card" role="status">
@@ -649,52 +722,48 @@ export default function TeasePlayStudio() {
               <div className={`tp-toast ${feedback.ok ? 'is-ok' : 'is-fail'}`} role="status">
                 <span className="tp-toast-dot" />
                 <span className="tp-toast-text">{lang === 'en' ? feedback.text_en : feedback.text_zh}</span>
-                {typeof feedback.impulseNs === 'number' && (
-                  <span className="tp-toast-metric">{feedback.impulseNs.toFixed(2)} N·s</span>
-                )}
-                {typeof feedback.torqueNm === 'number' && (
-                  <span className="tp-toast-metric">{feedback.torqueNm.toFixed(1)} N·m</span>
-                )}
-                {typeof feedback.tempC === 'number' && (
-                  <span className="tp-toast-metric">{Math.round(feedback.tempC)} °C</span>
-                )}
+                {feedback.metricLabel && <span className="tp-toast-metric">{feedback.metricLabel}</span>}
               </div>
             )}
 
             <div className="tp-dock">
               <div className="tp-dock-slots">
-                <div className="tp-slot" data-filled={Boolean(slotAAsm) || undefined} data-role="a">
+                <div className="tp-slot" data-filled={Boolean(slotAEnt) || undefined} data-role="a">
                   <span className="tp-slot-k">A</span>
                   <span className="tp-slot-v">
-                    {slotAAsm
-                      ? `${slotAAsm.letter} · ${lang === 'en' ? slotAAsm.label_en : slotAAsm.label_zh}`
+                    {slotAEnt
+                      ? `${slotAEnt.letter} · ${lang === 'en' ? slotAEnt.en : slotAEnt.zh}`
                       : lang === 'en'
                         ? 'Tool'
                         : '工具 A'}
                   </span>
                 </div>
                 <span className="tp-arrow">→</span>
-                <div className="tp-slot" data-filled={Boolean(slotBAsm) || undefined} data-role="b">
+                <div className="tp-slot" data-filled={Boolean(slotBEnt) || undefined} data-role="b">
                   <span className="tp-slot-k">B</span>
                   <span className="tp-slot-v">
-                    {slotBAsm
-                      ? `${slotBAsm.letter} · ${lang === 'en' ? slotBAsm.label_en : slotBAsm.label_zh}`
+                    {slotBEnt
+                      ? `${slotBEnt.letter} · ${lang === 'en' ? slotBEnt.en : slotBEnt.zh}`
                       : lang === 'en'
                         ? 'Target'
                         : '目标 B'}
                   </span>
                 </div>
-                {(slotCAsm || verb === 'tie' || slotAAsm?.capabilities.is_rope) && (
+                {needsSlotC && (
                   <>
                     <span className="tp-arrow">+</span>
-                    <div className="tp-slot" data-filled={Boolean(slotCAsm) || undefined} data-role="c">
+                    <div className="tp-slot" data-filled={Boolean(slotCEnt) || undefined} data-role="c">
                       <span className="tp-slot-k">C</span>
                       <span className="tp-slot-v">
-                        {slotCAsm
-                          ? `${slotCAsm.letter} · ${lang === 'en' ? slotCAsm.label_en : slotCAsm.label_zh}`
-                          : lang === 'en'
-                            ? 'Rod'
-                            : '延长杆'}
+                        {slotCEnt
+                          ? `${slotCEnt.letter} · ${lang === 'en' ? slotCEnt.en : slotCEnt.zh}`
+                          : slotB === 'water'
+                            ? lang === 'en'
+                              ? 'Receiver'
+                              : '目标槽'
+                            : lang === 'en'
+                              ? 'Rod'
+                              : '延长杆'}
                       </span>
                     </div>
                   </>
@@ -704,7 +773,7 @@ export default function TeasePlayStudio() {
                     type="button"
                     className="tp-btn-360"
                     title={lang === 'en' ? 'Inspect selected object in 360°' : '360° 检视选中物体'}
-                    onClick={() => setInspectAsmId(inspectCandidateId)}
+                    onClick={() => setInspectNid(inspectCandidateId)}
                   >
                     360°
                   </button>
@@ -761,14 +830,14 @@ export default function TeasePlayStudio() {
         </div>
       )}
 
-      {/* Guide, Objects, Action Log & Spoiler-Guarded Solution Sheet */}
+      {/* Guide, Objects, Action Log & Spoiler-Guarded Solution Drawer */}
       {guideOpen && manifest && (
         <div className="tp-sheet-backdrop" onClick={() => setGuideOpen(false)}>
           <aside className="tp-drawer" aria-label="Guide and objects" onClick={e => e.stopPropagation()}>
             <div className="tp-drawer-head">
               <div className="tp-drawer-tabs" role="tablist">
                 <button type="button" data-active={guideTab === 'objects' || undefined} onClick={() => setGuideTab('objects')}>
-                  {lang === 'en' ? `Objects (${manifest.assemblies.length})` : `物体 (${manifest.assemblies.length})`}
+                  {lang === 'en' ? `Objects (${allEntities.length})` : `物体 (${allEntities.length})`}
                 </button>
                 <button type="button" data-active={guideTab === 'log' || undefined} onClick={() => setGuideTab('log')}>
                   {lang === 'en' ? `Log (${history.length})` : `记录 (${history.length})`}
@@ -782,31 +851,38 @@ export default function TeasePlayStudio() {
             <div className="tp-drawer-body">
               {guideTab === 'objects' && (
                 <ul className="tp-obj-list">
-                  {manifest.assemblies.map(a => (
-                    <li key={a.asm_id} className="tp-obj-item">
+                  {allEntities.map(e => (
+                    <li key={e.nid} className="tp-obj-item">
                       <button
                         type="button"
                         className="tp-obj-row"
-                        onClick={() => { handleSelectAsm(a.asm_id); setGuideOpen(false) }}
+                        onClick={() => { handleSelectNid(e.nid); setGuideOpen(false) }}
                       >
-                        <span className="tp-obj-let">{a.letter}</span>
-                        <span className="tp-obj-name">{lang === 'en' ? a.label_en : a.label_zh}</span>
-                        {a.hosted_in && <span className="tp-obj-tag">{lang === 'en' ? 'Inside' : '内置'}</span>}
+                        <span className="tp-obj-let">{e.letter}</span>
+                        <span className="tp-obj-name">{lang === 'en' ? e.en : e.zh}</span>
+                        {e.kind === 'place' && (
+                          <span className="tp-obj-tag">{e.unlocked ? (lang === 'en' ? 'Open' : '已开') : (lang === 'en' ? 'Mechanism' : '机关')}</span>
+                        )}
+                        {e.item && !e.unlocked && (
+                          <span className="tp-obj-tag">{e.item.crafted_from ? (lang === 'en' ? 'Craft' : '待造') : (lang === 'en' ? 'Inside' : '内置')}</span>
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        className="tp-obj-insp-btn"
-                        onClick={() => { setGuideOpen(false); setInspectAsmId(a.asm_id) }}
-                      >
-                        360°
-                      </button>
+                      {e.kind !== 'water' && (
+                        <button
+                          type="button"
+                          className="tp-obj-insp-btn"
+                          onClick={() => { setGuideOpen(false); setInspectNid(e.nid) }}
+                        >
+                          360°
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
 
-              {guideTab === 'log' && (
-                history.length === 0 ? (
+              {guideTab === 'log' &&
+                (history.length === 0 ? (
                   <p className="tp-empty-note">
                     {lang === 'en' ? 'No actions taken yet on this table.' : '本局尚未执行物理动作。'}
                   </p>
@@ -816,16 +892,13 @@ export default function TeasePlayStudio() {
                       <li key={item.turn} className={item.ok ? 'is-ok' : 'is-fail'}>
                         <div className="tp-log-top">
                           <span>#{item.turn} · {item.verb}</span>
-                          {typeof item.impulseNs === 'number' && <span>{item.impulseNs.toFixed(2)} N·s</span>}
-                          {typeof item.torqueNm === 'number' && <span>{item.torqueNm.toFixed(1)} N·m</span>}
-                          {typeof item.tempC === 'number' && <span>{Math.round(item.tempC)} °C</span>}
+                          {item.metricLabel && <span>{item.metricLabel}</span>}
                         </div>
                         <p>{lang === 'en' ? item.summary_en : item.summary_zh}</p>
                       </li>
                     ))}
                   </ol>
-                )
-              )}
+                ))}
 
               {guideTab === 'solution' && (
                 <div className="tp-drawer-sec">
@@ -835,7 +908,7 @@ export default function TeasePlayStudio() {
                     </button>
                   ) : (
                     <ol className="tp-step-list">
-                      {manifest.demo_actions.length === 0 ? (
+                      {manifest.plan.length === 0 ? (
                         <li className="tp-step-empty">
                           {manifest.is_negative
                             ? lang === 'en'
@@ -846,22 +919,21 @@ export default function TeasePlayStudio() {
                               : '自由物理沙盒 — 随意组合交互测试！'}
                         </li>
                       ) : (
-                        manifest.demo_actions.map((st, idx) => {
-                          const tA = st.tool ? asmById.get(st.tool) : null
-                          const tB = st.target ? asmById.get(st.target) : null
-                          const tC = st.extra ? asmById.get(st.extra) : null
-                          const line =
-                            st.action === 'none'
-                              ? 'none()'
-                              : `${st.action}(${tA ? `${tA.letter}:${lang === 'en' ? tA.label_en : tA.label_zh}` : st.tool} → ${tB ? `${tB.letter}:${lang === 'en' ? tB.label_en : tB.label_zh}` : st.target}${tC ? ` + ${tC.letter}` : ''})`
+                        manifest.plan.map((st, idx) => {
+                          const callStr = st.call?.length
+                            ? `${st.call[0]}(${st.call.slice(1).join(', ')})`
+                            : st.atom
                           return (
                             <li key={idx} className="tp-step-row">
-                              <span>{line}</span>
+                              <span>
+                                <strong>{st.atom}</strong> · <code>{callStr}</code>
+                                {st.tool_oid ? ` (${st.tool_oid.replace(/_/g, ' ')})` : ''}
+                              </span>
                               <button
                                 type="button"
                                 className="tp-step-play"
                                 disabled={busy}
-                                onClick={() => { setGuideOpen(false); void handlePlayDemoStep(idx) }}
+                                onClick={() => { setGuideOpen(false); void handlePlayPlanStep(idx) }}
                               >
                                 {lang === 'en' ? 'Run' : '演示'}
                               </button>
@@ -879,15 +951,15 @@ export default function TeasePlayStudio() {
       )}
 
       {/* 360° Dark-Studio Object Inspector Modal / Bottom Sheet */}
-      {inspAsm && (
-        <div className="tp-modal-bg" onClick={() => setInspectAsmId(null)}>
+      {inspEnt && (
+        <div className="tp-modal-bg" onClick={() => setInspectNid(null)}>
           <div className="tp-insp-card" onClick={e => e.stopPropagation()}>
             <div className="tp-insp-head">
               <div>
-                <span className="tp-insp-letter">{inspAsm.letter}</span>
-                <strong>{lang === 'en' ? inspAsm.label_en : inspAsm.label_zh}</strong>
+                <span className="tp-insp-letter">{inspEnt.letter}</span>
+                <strong>{lang === 'en' ? inspEnt.en : inspEnt.zh}</strong>
               </div>
-              <button type="button" className="tp-modal-close" onClick={() => setInspectAsmId(null)}>×</button>
+              <button type="button" className="tp-modal-close" onClick={() => setInspectNid(null)}>×</button>
             </div>
             <div className="tp-insp-stage">
               <canvas ref={inspCanvasRef} className="tp-insp-canvas" />
@@ -895,68 +967,101 @@ export default function TeasePlayStudio() {
                 {lang === 'en' ? 'Drag to rotate 360° · Pinch or scroll to zoom' : '单指拖拽 360° 旋转 · 双指缩放'}
               </span>
             </div>
-            {inspAsm.hosts.length > 0 && (
+            {inspEnt.hosts.length > 0 && (
               <div className="tp-insp-hosts">
-                {engineRef.current?.isContainerUnlocked(inspAsm.asm_id) ? (
+                {inspEnt.unlocked ? (
                   <>
-                    <span>{lang === 'en' ? 'Unlocked contents:' : '容器内物体：'}</span>
-                    {inspAsm.hosts.map(hid => {
-                      const ha = asmById.get(hid)
-                      if (!ha) return null
-                      return (
-                        <button key={hid} type="button" className="tp-chip-btn" onClick={() => setInspectAsmId(hid)}>
-                          [{ha.letter}] {lang === 'en' ? ha.label_en : ha.label_zh}
-                        </button>
-                      )
-                    })}
+                    <span>{lang === 'en' ? 'Released contents:' : '已释放物品：'}</span>
+                    {inspEnt.hosts.map(h => (
+                      <button key={h.nid} type="button" className="tp-chip-btn" onClick={() => setInspectNid(h.nid)}>
+                        [{h.letter}] {lang === 'en' ? h.en : h.zh}
+                      </button>
+                    ))}
                   </>
                 ) : (
                   <span className="tp-insp-locked">
                     {lang === 'en'
-                      ? 'Sealed container — open it on the workbench to access what is inside.'
-                      : '封闭容器 — 请在工作台上打开容器后再取出内部工具。'}
+                      ? 'Sealed mechanism — solve it on the workbench to release what is inside.'
+                      : '封闭机关 — 请在工作台上解开机关后再取出内部物体。'}
                   </span>
                 )}
               </div>
             )}
             <div className="tp-insp-specs">
-              {typeof inspAsm.capabilities.mass_kg === 'number' && (
-                <div><span>{lang === 'en' ? 'Mass' : '质量'}</span><strong>{inspAsm.capabilities.mass_kg.toFixed(2)} kg</strong></div>
+              {inspEnt.item && (
+                <>
+                  <div>
+                    <span>{lang === 'en' ? 'Mass' : '质量'}</span>
+                    <strong>{inspEnt.item.mass_kg.toFixed(2)} kg</strong>
+                  </div>
+                  <div>
+                    <span>{lang === 'en' ? 'Size' : '尺寸'}</span>
+                    <strong>{Math.round(Math.max(...inspEnt.item.size_m) * 100)} cm</strong>
+                  </div>
+                  <div>
+                    <span>{lang === 'en' ? 'Material' : '材质'}</span>
+                    <strong>{inspEnt.item.mat.replace(/_/g, ' ')}</strong>
+                  </div>
+                  {inspEnt.item.specs.heat_C !== null && (
+                    <div>
+                      <span>{lang === 'en' ? 'Temp' : '温度'}</span>
+                      <strong>{Math.round(inspEnt.item.specs.heat_C)} °C</strong>
+                    </div>
+                  )}
+                  {inspEnt.item.specs.watertight !== null && (
+                    <div>
+                      <span>{lang === 'en' ? 'Watertight' : '盛水'}</span>
+                      <strong>
+                        {inspEnt.item.specs.watertight
+                          ? `${lang === 'en' ? 'Yes' : '不漏水'}${inspEnt.item.specs.vol_ml ? ` (${Math.round(inspEnt.item.specs.vol_ml)} mL)` : ''}`
+                          : lang === 'en'
+                            ? 'Leaks'
+                            : '漏水'}
+                      </strong>
+                    </div>
+                  )}
+                  {inspEnt.item.specs.pry_Nm !== null && (
+                    <div>
+                      <span>{lang === 'en' ? 'Rigidity' : '刚度'}</span>
+                      <strong>{inspEnt.item.specs.pry_Nm.toFixed(1)} N·m</strong>
+                    </div>
+                  )}
+                </>
               )}
-              {typeof inspAsm.capabilities.length_m === 'number' && (
-                <div><span>{lang === 'en' ? 'Length' : '长度'}</span><strong>{Math.round(inspAsm.capabilities.length_m * 100)} cm</strong></div>
-              )}
-              {typeof inspAsm.capabilities.hardness_mohs === 'number' && (
-                <div><span>{lang === 'en' ? 'Hardness' : '莫氏硬度'}</span><strong>{inspAsm.capabilities.hardness_mohs.toFixed(1)}</strong></div>
-              )}
-              {typeof inspAsm.capabilities.yield_torque_nm === 'number' && (
-                <div><span>{lang === 'en' ? 'Rigidity' : '刚度'}</span><strong>{inspAsm.capabilities.yield_torque_nm.toFixed(1)} N·m</strong></div>
-              )}
-              {typeof inspAsm.capabilities.heat_source_c === 'number' && (
-                <div><span>{lang === 'en' ? 'Temp' : '温度'}</span><strong>{Math.round(inspAsm.capabilities.heat_source_c)} °C</strong></div>
-              )}
-              {inspAsm.capabilities.waterproof !== undefined && (
-                <div>
-                  <span>{lang === 'en' ? 'Watertight' : '盛水'}</span>
-                  <strong>{inspAsm.capabilities.waterproof ? (lang === 'en' ? 'Yes' : '不漏水') : (lang === 'en' ? 'Leaks' : '漏水')}</strong>
-                </div>
+              {inspEnt.place && (
+                <>
+                  <div>
+                    <span>{lang === 'en' ? 'Kind' : '类型'}</span>
+                    <strong>{inspEnt.place.kind.replace(/_/g, ' ')}</strong>
+                  </div>
+                  <div>
+                    <span>{lang === 'en' ? 'State' : '状态'}</span>
+                    <strong>{inspEnt.unlocked ? (lang === 'en' ? 'Opened (.after)' : '已打开') : (lang === 'en' ? 'Sealed (.before)' : '封闭中')}</strong>
+                  </div>
+                  {inspEnt.place.hand_max_z !== null && (
+                    <div>
+                      <span>{lang === 'en' ? 'Ceiling' : '限高'}</span>
+                      <strong>{Math.round(inspEnt.place.hand_max_z * 100)} cm</strong>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Complete 455-Table + 8 Continual Streams Gallery Modal / Bottom Sheet */}
+      {/* Complete 773-Table + 8 Continual Streams Gallery Modal / Bottom Sheet */}
       {galleryOpen && catalog && (
         <div className="tp-modal-bg" onClick={() => setGalleryOpen(false)}>
           <div className="tp-gallery-card" onClick={e => e.stopPropagation()}>
             <div className="tp-gallery-head">
               <div>
-                <h2>{lang === 'en' ? 'TEASE Complete Benchmark Suite' : 'TEASE 完整交互题库'}</h2>
+                <h2>{lang === 'en' ? 'TEASE Full-Universe Benchmark Suite' : 'TEASE 完整交互题库'}</h2>
                 <p>
                   {lang === 'en'
-                    ? `${catalog.playable_count} playable 3D tables · 8 continual streams × 8 stages · ${solvedCount} solved`
-                    : `全部 ${catalog.playable_count} 道可玩 3D 题目 · 8 条持续学习流 × 8 阶段 · 已完成 ${solvedCount} 题`}
+                    ? `${catalog.playable_count} playable 3D tables · ${catalog.distinct_objects} distinct real Blender Cycles objects (${catalog.distinct_items} tools + ${catalog.distinct_places} sculpted mechanisms) · ${solvedCount} solved`
+                    : `全部 ${catalog.playable_count} 道可玩 3D 题目 · ${catalog.distinct_objects} 件真实 Blender Cycles 物体（${catalog.distinct_items} 工具 + ${catalog.distinct_places} 精雕机关）· 已完成 ${solvedCount} 题`}
                 </p>
               </div>
               <button type="button" className="tp-modal-close" onClick={() => setGalleryOpen(false)}>×</button>
@@ -965,10 +1070,10 @@ export default function TeasePlayStudio() {
             <div className="tp-gallery-tabs">
               {([
                 ['all', lang === 'en' ? `All (${catalog.playable_count})` : `全部 (${catalog.playable_count})`],
-                ['sandbox', lang === 'en' ? 'Sandboxes (5)' : '沙盒 (5)'],
+                ['sandbox', lang === 'en' ? 'Sandboxes (3)' : '沙盒 (3)'],
                 ['atom', lang === 'en' ? 'Atoms (240)' : '配对原子 (240)'],
                 ['composite', lang === 'en' ? 'Chains k=2..8 (210)' : '因果链 (210)'],
-                ['streams', lang === 'en' ? 'Streams (8×8)' : '持续流 (8×8)'],
+                ['streams', lang === 'en' ? 'Streams (8×8 · 320)' : '持续流 (8×8 · 320)'],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -987,7 +1092,7 @@ export default function TeasePlayStudio() {
                   <input
                     type="search"
                     className="tp-search"
-                    placeholder={lang === 'en' ? 'Search by ID, tool, or goal (e.g. k8, contain, 01_N)…' : '搜索题号、物体或目标（如 k8、contain、无解）…'}
+                    placeholder={lang === 'en' ? 'Search 773 tables by ID, atom, craft, reach, or goal…' : '搜索 773 道题（如 k8、contain、craft、reach、无解）…'}
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                   />
@@ -1032,6 +1137,22 @@ export default function TeasePlayStudio() {
                           {k === 'all' ? (lang === 'en' ? 'All k' : '全部 k') : `k = ${k}`}
                         </button>
                       ))}
+                      <span className="tp-subchips-sep" />
+                      {([
+                        ['all', lang === 'en' ? 'All types' : '全类型'],
+                        ['craft_use', lang === 'en' ? 'Craft-Use' : '造具'],
+                        ['reach_lash', lang === 'en' ? '42 cm Reach' : '限高捆绑'],
+                        ['standard', lang === 'en' ? 'Standard' : '标准链'],
+                      ] as const).map(([st, lbl]) => (
+                        <button
+                          key={st}
+                          type="button"
+                          data-active={subtypeFilter === st || undefined}
+                          onClick={() => setSubtypeFilter(st)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1053,12 +1174,12 @@ export default function TeasePlayStudio() {
                           <span className="tp-sc-id">{sc.scene_id}</span>
                           <span className="tp-sc-badges">
                             {sc.is_negative && <span className="tp-tag-neg">None()</span>}
-                            {sc.k_steps > 1 && <span className="tp-tag-k">k={sc.k_steps}</span>}
+                            {sc.k > 1 && <span className="tp-tag-k">k={sc.k}</span>}
                             {done && <span className="tp-tag-done">✓</span>}
                           </span>
                         </div>
                         <div className="tp-sc-title">{lang === 'en' ? sc.title_en : sc.title_zh}</div>
-                        <div className="tp-sc-goal">{lang === 'en' ? sc.goal_en : sc.goal_zh}</div>
+                        <div className="tp-sc-goal">{sc.goal_en}</div>
                       </button>
                     )
                   })}
@@ -1137,8 +1258,8 @@ export default function TeasePlayStudio() {
           <div className="tp-spinner" />
           <span>
             {lang === 'en'
-              ? 'Loading Blender Cycles meshes & studio lighting…'
-              : '正在加载 Blender PBR 资产与实时物理场景…'}
+              ? 'Loading lossless Blender Cycles GLBs & studio HDRI lighting…'
+              : '正在加载高清 Blender Cycles 模型与 HDRI 光照…'}
           </span>
         </div>
       )}

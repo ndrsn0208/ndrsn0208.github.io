@@ -4,32 +4,24 @@ import {
   PLAY_BASE,
   buildHdrEnvTexture,
   fetchJsonGz,
-  fetchQMesh,
-  getCyclesMaterial,
-  getPBRMaterial,
-  loadMaterialsManifest,
-  loadStudioHdrBuffer,
+  getAssetMeta,
+  loadAssetsManifest,
+  loadCyclesAssetGroup,
+  loadPandaGlb,
+  loadRoomHdrBuffer,
   makeContactShadowTexture,
   makeWaterNormalTexture,
 } from './qmesh'
 import type {
   ActionFeedback,
-  AssemblyMeta,
-  BodyMeta,
-  PlaySceneManifest,
+  InspectableEntity,
   ProjectedBadge,
+  RoomName,
+  UniverseItem,
+  UniversePlace,
+  UniverseSceneManifest,
   Verb,
-  VesselRenderInfo,
 } from './types'
-
-interface BallisticBody {
-  grp: THREE.Group
-  vel: THREE.Vector3
-  angVel: THREE.Vector3
-  floorY: number
-  bounces: number
-  active: boolean
-}
 
 interface DropParticle {
   mesh: THREE.Mesh
@@ -37,55 +29,136 @@ interface DropParticle {
   floorY: number
   life: number
   maxLife: number
+  grav: number
+}
+
+interface ShardBody {
+  mesh: THREE.Mesh
+  vel: THREE.Vector3
+  angVel: THREE.Vector3
+  floorY: number
+  bounces: number
+  life: number
 }
 
 interface ActiveLash {
-  frontAsm: string
-  backAsm: string
-  ropeAsm: string
-  combinedLen: number
+  tipNid: string
+  extNid: string
+  cordNid: string
   ropeMesh: THREE.Mesh
+  offsetInTip: THREE.Vector3
+  relQuat: THREE.Quaternion
 }
 
-interface SceneSimState {
-  shattered: Set<string>
-  opened: Set<string>
-  melted: Set<string>
-  ballOut: Set<string>
-  corkFloated: Set<string>
-  bedWetted: Set<string>
-  pulledOut: Set<string>
-  highDropped: Set<string>
-  trimmed: Set<string>
-  hostedNow: Record<string, string>
-  lashes: Map<string, ActiveLash>
-  declaredNoneOk: boolean
-  tempC: number
+interface PandaMeta {
+  chunks: Array<{ node: string; body: string; mat: string; rgba: [number, number, number, number] }>
+  park: {
+    rail_x: number
+    rail_y: number
+    rail_z: number
+    links: Record<string, number[]>
+  }
 }
 
-interface PandaChunk {
-  body: string
-  mat: string
-  rgba: [number, number, number, number]
-  mesh: string
+interface RoomLook {
+  bgHex: number
+  bgBlur: number
+  bgInt: number
+  envInt: number
+  keyHex: number
+  keyInt: number
+  fillHex: number
+  fillInt: number
+  rimHex: number
+  rimInt: number
+  exposure: number
 }
 
-const GANTRY_Y = 1.13
-const WATER_GRAV = -6.8
-
-function mjToThreePos(p: readonly number[], out = new THREE.Vector3()): THREE.Vector3 {
-  return out.set(p[0], p[2], -p[1])
+const ROOM_LOOKS: Record<RoomName, RoomLook> = {
+  studio: {
+    bgHex: 0xd9d6cf,
+    bgBlur: 0.62,
+    bgInt: 0.78,
+    envInt: 1.05,
+    keyHex: 0xfff8ee,
+    keyInt: 1.72,
+    fillHex: 0xe8f1ff,
+    fillInt: 0.56,
+    rimHex: 0xfff2dc,
+    rimInt: 0.42,
+    exposure: 1.06,
+  },
+  interior: {
+    bgHex: 0xcfc7bc,
+    bgBlur: 0.18,
+    bgInt: 0.86,
+    envInt: 1.15,
+    keyHex: 0xffe8c8,
+    keyInt: 1.65,
+    fillHex: 0xd8e8ff,
+    fillInt: 0.52,
+    rimHex: 0xffd7a8,
+    rimInt: 0.48,
+    exposure: 1.04,
+  },
+  courtyard: {
+    bgHex: 0xcfd9e3,
+    bgBlur: 0.16,
+    bgInt: 0.88,
+    envInt: 1.18,
+    keyHex: 0xfffaf0,
+    keyInt: 1.88,
+    fillHex: 0xcde4ff,
+    fillInt: 0.62,
+    rimHex: 0xfff3de,
+    rimInt: 0.4,
+    exposure: 1.02,
+  },
+  forest: {
+    bgHex: 0xc6d1c4,
+    bgBlur: 0.18,
+    bgInt: 0.86,
+    envInt: 1.16,
+    keyHex: 0xfff6dc,
+    keyInt: 1.58,
+    fillHex: 0xcce5d0,
+    fillInt: 0.58,
+    rimHex: 0xfff0c4,
+    rimInt: 0.44,
+    exposure: 1.06,
+  },
+  sunrise: {
+    bgHex: 0xdccac0,
+    bgBlur: 0.18,
+    bgInt: 0.88,
+    envInt: 1.18,
+    keyHex: 0xffd2a0,
+    keyInt: 1.78,
+    fillHex: 0xc7d6f5,
+    fillInt: 0.52,
+    rimHex: 0xffbc80,
+    rimInt: 0.6,
+    exposure: 1.05,
+  },
 }
+
+const GANTRY_Y = 1.14
+const WATER_GRAV = -7.2
 
 function easeInOut(t: number): number {
   const c = Math.max(0, Math.min(1, t))
   return c * c * (3 - 2 * c)
 }
 
+function xyToWorld(xy: readonly [number, number], y = 0): THREE.Vector3 {
+  return new THREE.Vector3(xy[0], y, -xy[1])
+}
+
 export interface WorkbenchCallbacks {
   onBadgesUpdate?: (badges: ProjectedBadge[]) => void
-  onSelectObject?: (asmId: string) => void
-  onInspectObject?: (asmId: string) => void
+  onSelectObject?: (nid: string) => void
+  onInspectObject?: (nid: string) => void
+  onStateChange?: () => void
   onReady?: () => void
 }
 
@@ -95,41 +168,63 @@ export class TeaseWorkbench3D {
   private scene: THREE.Scene
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
+
+  private keyLight!: THREE.DirectionalLight
+  private fillLight!: THREE.DirectionalLight
+  private rimLight!: THREE.DirectionalLight
+  private hemiLight!: THREE.HemisphereLight
+
   private worldRoot = new THREE.Group()
   private contactShadowGroup = new THREE.Group()
   private pandaGroup = new THREE.Group()
-  private dripGroup = new THREE.Group()
+  private vfxGroup = new THREE.Group()
   private ropeGroup = new THREE.Group()
   private gantryBridge!: THREE.Mesh
   private gantryCarriage!: THREE.Mesh
   private frontGantryBeam!: THREE.Mesh
+
   private pandaBodies = new Map<string, THREE.Group>()
+  private pandaPark: PandaMeta['park'] | null = null
   private pandaLoaded = false
 
-  private bodyGroups = new Map<string, THREE.Group>()
-  private bodyInitPos = new Map<string, THREE.Vector3>()
-  private bodyInitQuat = new Map<string, THREE.Quaternion>()
-  private bodyMetaMap = new Map<string, BodyMeta>()
-  private asmMetaMap = new Map<string, AssemblyMeta>()
-  private asmBodyList = new Map<string, string[]>()
-  private wettableMats = new Map<string, THREE.MeshPhysicalMaterial>()
-  private vesselWaterMeshes = new Map<string, { mesh: THREE.Mesh; info: VesselRenderInfo }>()
+  // Entity groups & scene records
+  private manifest: UniverseSceneManifest | null = null
+  private itemsByNid = new Map<string, UniverseItem>()
+  private placesByNid = new Map<string, UniversePlace>()
+  private entityGroups = new Map<string, THREE.Group>()
+  private entityInitPos = new Map<string, THREE.Vector3>()
+  private entityInitYaw = new Map<string, number>()
+  private placeBeforeGroups = new Map<string, THREE.Group>()
+  private placeAfterGroups = new Map<string, THREE.Group>()
   private contactShadows = new Map<string, THREE.Mesh>()
-  private ceilingRing: THREE.Mesh | null = null
+  private waterTubGroup: THREE.Group | null = null
+  private waterTubPos = new THREE.Vector3(-0.88, 0, -0.38)
+  private ceilingRings: THREE.Mesh[] = []
   private heatLights: THREE.PointLight[] = []
 
+  // Simulation state
+  private solvedPlaces = new Set<string>()
+  private freedItems = new Set<string>()
+  private craftedItems = new Set<string>()
+  private lashes: ActiveLash[] = []
+  private declaredNoneOk = false
+
+  // Shared VFX geometry/textures
   private contactShadowTex = makeContactShadowTexture()
   private contactShadowGeo = new THREE.PlaneGeometry(1, 1)
   private waterNormalTex = makeWaterNormalTexture()
   private dropGeo = new THREE.SphereGeometry(0.0085, 8, 6)
+  private shardGeo = new THREE.DodecahedronGeometry(0.015, 0)
   private drops: DropParticle[] = []
-  private ballistics: BallisticBody[] = []
+  private shards: ShardBody[] = []
 
-  private manifest: PlaySceneManifest | null = null
-  private sim: SceneSimState = this.freshSimState()
-  private callbacks: WorkbenchCallbacks
-
+  // Lighting & HDRI rooms
+  private currentRoom: RoomName = 'studio'
   private envDisp: (() => void) | null = null
+  private roomLoadGen = 0
+
+  // Frame loop & idle guard
+  private callbacks: WorkbenchCallbacks
   private rafId = 0
   private disposed = false
   private renderDirty = true
@@ -139,11 +234,12 @@ export class TeaseWorkbench3D {
   private lastFrameMs = performance.now()
   private busy = false
   private activeAnimCancel: (() => void) | null = null
+  private sceneLoadGen = 0
 
-  // Pointer interaction (distinguish click vs orbit drag)
+  // Pointer interaction
   private ptrDownXY: [number, number] = [0, 0]
   private lastClickMs = 0
-  private lastClickAsm = ''
+  private lastClickNid = ''
   private raycaster = new THREE.Raycaster()
   private pointerNdc = new THREE.Vector2()
 
@@ -159,66 +255,53 @@ export class TeaseWorkbench3D {
   private inspSpinUntilMs = 0
   private inspDirty = false
   private inspLastRenderMs = 0
+  private inspLoadGen = 0
 
   constructor(canvas: HTMLCanvasElement, callbacks: WorkbenchCallbacks = {}) {
     this.canvas = canvas
     this.callbacks = callbacks
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'default' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.autoUpdate = false
     this.renderer.shadowMap.needsUpdate = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.04
+    this.renderer.toneMappingExposure = ROOM_LOOKS.studio.exposure
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0xd7d4cd)
-    this.scene.fog = new THREE.Fog(0xd7d4cd, 5.5, 13.5)
+    this.scene.background = new THREE.Color(ROOM_LOOKS.studio.bgHex)
 
-    this.camera = new THREE.PerspectiveCamera(39, Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight), 0.03, 40)
-    this.camera.position.set(0.0, 1.04, 1.66)
+    this.camera = new THREE.PerspectiveCamera(
+      38,
+      Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight),
+      0.03,
+      40,
+    )
+    this.camera.position.set(0.0, 1.08, 1.72)
 
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
     this.controls.maxPolarAngle = Math.PI * 0.488
-    this.controls.minDistance = 0.28
+    this.controls.minDistance = 0.3
     this.controls.maxDistance = 6.5
-    this.controls.target.set(0.0, 0.1, -0.04)
+    this.controls.target.set(0.0, 0.08, -0.02)
     this.controls.addEventListener('change', () => this.touch(false))
 
     this.buildStudioStage()
     this.scene.add(this.worldRoot)
     this.scene.add(this.contactShadowGroup)
     this.scene.add(this.pandaGroup)
-    this.scene.add(this.dripGroup)
+    this.scene.add(this.vfxGroup)
     this.scene.add(this.ropeGroup)
 
     this.resize()
     this.bindEvents()
     void this.initSharedAssets()
     this.loop(performance.now())
-  }
-
-  private freshSimState(): SceneSimState {
-    return {
-      shattered: new Set(),
-      opened: new Set(),
-      melted: new Set(),
-      ballOut: new Set(),
-      corkFloated: new Set(),
-      bedWetted: new Set(),
-      pulledOut: new Set(),
-      highDropped: new Set(),
-      trimmed: new Set(),
-      hostedNow: {},
-      lashes: new Map(),
-      declaredNoneOk: false,
-      tempC: 22.0,
-    }
   }
 
   private touch(shadows = false): void {
@@ -228,70 +311,77 @@ export class TeaseWorkbench3D {
   }
 
   private buildStudioStage(): void {
-    const hemi = new THREE.HemisphereLight(0xfffaf2, 0xc9c2b8, 0.36)
-    this.scene.add(hemi)
+    const lk = ROOM_LOOKS.studio
+    this.hemiLight = new THREE.HemisphereLight(0xfffaf2, 0xc7c0b5, 0.42)
+    this.scene.add(this.hemiLight)
 
-    const key = new THREE.DirectionalLight(0xfff8ee, 1.56)
-    key.position.set(1.45, 2.95, 1.55)
-    key.castShadow = true
-    key.shadow.mapSize.set(2048, 2048)
-    key.shadow.camera.near = 0.5
-    key.shadow.camera.far = 7.5
-    key.shadow.camera.left = -1.55
-    key.shadow.camera.right = 1.55
-    key.shadow.camera.top = 1.45
-    key.shadow.camera.bottom = -1.45
-    key.shadow.bias = -0.00025
-    key.shadow.normalBias = 0.008
-    key.shadow.radius = 2.6
-    this.scene.add(key)
+    this.keyLight = new THREE.DirectionalLight(lk.keyHex, lk.keyInt)
+    this.keyLight.position.set(1.55, 3.1, 1.6)
+    this.keyLight.castShadow = true
+    this.keyLight.shadow.mapSize.set(2048, 2048)
+    this.keyLight.shadow.camera.near = 0.5
+    this.keyLight.shadow.camera.far = 8.0
+    this.keyLight.shadow.camera.left = -1.6
+    this.keyLight.shadow.camera.right = 1.6
+    this.keyLight.shadow.camera.top = 1.45
+    this.keyLight.shadow.camera.bottom = -1.45
+    this.keyLight.shadow.bias = -0.00022
+    this.keyLight.shadow.normalBias = 0.007
+    this.keyLight.shadow.radius = 2.4
+    this.scene.add(this.keyLight)
 
-    const fill = new THREE.DirectionalLight(0xeef4ff, 0.48)
-    fill.position.set(-1.6, 1.8, -1.2)
-    this.scene.add(fill)
+    this.fillLight = new THREE.DirectionalLight(lk.fillHex, lk.fillInt)
+    this.fillLight.position.set(-1.75, 1.9, -1.1)
+    this.scene.add(this.fillLight)
+
+    this.rimLight = new THREE.DirectionalLight(lk.rimHex, lk.rimInt)
+    this.rimLight.position.set(0.3, 1.5, -2.1)
+    this.scene.add(this.rimLight)
 
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(14, 48),
-      new THREE.MeshStandardMaterial({ color: 0xd5d2cb, roughness: 0.92, metalness: 0.0 }),
+      new THREE.MeshStandardMaterial({ color: 0xd2cfc8, roughness: 0.92, metalness: 0.0 }),
     )
     floor.rotation.x = -Math.PI / 2
     floor.position.y = -0.76
     floor.receiveShadow = true
     this.scene.add(floor)
 
+    // Real white-oak workbench tabletop
     const tl = new THREE.TextureLoader()
     const tableCol = tl.load(`${PLAY_BASE}/room/table_top.webp`, () => this.touch(false))
     tableCol.colorSpace = THREE.SRGBColorSpace
     tableCol.wrapS = tableCol.wrapT = THREE.RepeatWrapping
-    tableCol.repeat.set(1.35, 0.95)
-    tableCol.anisotropy = 4
+    tableCol.repeat.set(1.4, 0.98)
+    tableCol.anisotropy = 8
 
     const tableRough = tl.load(`${PLAY_BASE}/room/table_top_rough.webp`, () => this.touch(false))
     tableRough.colorSpace = THREE.NoColorSpace
     tableRough.wrapS = tableRough.wrapT = THREE.RepeatWrapping
-    tableRough.repeat.set(1.35, 0.95)
+    tableRough.repeat.set(1.4, 0.98)
+    tableRough.anisotropy = 8
 
     const tableMat = new THREE.MeshPhysicalMaterial({
       map: tableCol,
       roughnessMap: tableRough,
-      roughness: 0.92,
+      roughness: 0.88,
       metalness: 0.0,
-      clearcoat: 0.16,
+      clearcoat: 0.14,
       clearcoatRoughness: 0.34,
-      envMapIntensity: 0.86,
+      envMapIntensity: 0.88,
     })
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.055, 1.88), tableMat)
-    slab.position.set(0, -0.0275, 0)
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.056, 1.92), tableMat)
+    slab.position.set(0, -0.028, 0)
     slab.receiveShadow = true
     slab.castShadow = true
     this.scene.add(slab)
 
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x353840, roughness: 0.5, metalness: 0.68 })
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.055, 1.74), legMat)
-    apron.position.set(0, -0.08, 0)
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x30333b, roughness: 0.46, metalness: 0.72 })
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.055, 1.78), legMat)
+    apron.position.set(0, -0.082, 0)
     this.scene.add(apron)
-    for (const sx of [-1.22, 1.22]) {
-      for (const sz of [-0.82, 0.82]) {
+    for (const sx of [-1.25, 1.25]) {
+      for (const sz of [-0.84, 0.84]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.72, 0.06), legMat)
         leg.position.set(sx, -0.41, sz)
         leg.castShadow = true
@@ -299,97 +389,150 @@ export class TeaseWorkbench3D {
       }
     }
 
-    // Twin-rail brushed aluminum overhead gantry (front beam auto-hides when elevated/portrait camera looks past it!)
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c9, roughness: 0.28, metalness: 0.85 })
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.42, metalness: 0.75 })
-    for (const sz of [-0.88, 0.88]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.04, 0.04), railMat)
+    // Brushed aluminum overhead twin-rail gantry
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xbfc6cf, roughness: 0.25, metalness: 0.88 })
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.4, metalness: 0.78 })
+    for (const sz of [-0.9, 0.9]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.04, 0.04), railMat)
       beam.position.set(0, GANTRY_Y, sz)
       this.scene.add(beam)
       if (sz > 0) this.frontGantryBeam = beam
-      for (const sx of [-1.26, 1.26]) {
+      for (const sx of [-1.29, 1.29]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, GANTRY_Y + 0.02, 16), darkMetal)
         post.position.set(sx, GANTRY_Y * 0.5, sz)
         this.scene.add(post)
       }
     }
-    this.gantryBridge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.042, 1.8), railMat)
-    this.gantryBridge.position.set(-0.42, GANTRY_Y - 0.015, 0)
+    this.gantryBridge = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.042, 1.84), railMat)
+    this.gantryBridge.position.set(-0.92, GANTRY_Y - 0.015, 0)
     this.scene.add(this.gantryBridge)
     this.gantryCarriage = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.055, 0.16), darkMetal)
-    this.gantryCarriage.position.set(-0.42, GANTRY_Y - 0.03, -0.08)
+    this.gantryCarriage.position.set(-0.92, GANTRY_Y - 0.03, 0.02)
     this.scene.add(this.gantryCarriage)
   }
 
   private async initSharedAssets(): Promise<void> {
     try {
-      await loadMaterialsManifest()
-      const buf = await loadStudioHdrBuffer()
-      if (this.disposed) return
-      const built = buildHdrEnvTexture(this.renderer, buf)
-      this.envDisp = built.dispose
-      this.scene.environment = built.env
-      ;(this.scene as THREE.Scene & { environmentIntensity?: number }).environmentIntensity = 0.88
-      this.touch(false)
+      await loadAssetsManifest()
+      await this.setRoom('studio')
       void this.loadPanda()
     } catch (e) {
       console.warn('TEASE studio init error:', e)
     }
   }
 
+  public async setRoom(room: RoomName): Promise<void> {
+    const gen = ++this.roomLoadGen
+    this.currentRoom = room
+    const look = ROOM_LOOKS[room] ?? ROOM_LOOKS.studio
+    this.keyLight.color.setHex(look.keyHex)
+    this.keyLight.intensity = look.keyInt
+    this.fillLight.color.setHex(look.fillHex)
+    this.fillLight.intensity = look.fillInt
+    this.rimLight.color.setHex(look.rimHex)
+    this.rimLight.intensity = look.rimInt
+    this.renderer.toneMappingExposure = look.exposure
+
+    try {
+      const buf = await loadRoomHdrBuffer(room)
+      if (this.disposed || gen !== this.roomLoadGen) return
+      const built = buildHdrEnvTexture(this.renderer, buf)
+      this.envDisp?.()
+      this.envDisp = built.dispose
+      this.scene.environment = built.env
+      const scAny = this.scene as THREE.Scene & {
+        environmentIntensity?: number
+        backgroundBlurriness?: number
+        backgroundIntensity?: number
+      }
+      scAny.environmentIntensity = look.envInt
+      this.scene.background = room === 'studio' ? new THREE.Color(look.bgHex) : built.bg
+      scAny.backgroundBlurriness = look.bgBlur
+      scAny.backgroundIntensity = look.bgInt
+      this.touch(false)
+    } catch (e) {
+      console.warn('HDRI room load error:', room, e)
+    }
+  }
+
+  public getRoom(): RoomName {
+    return this.currentRoom
+  }
+
   private async loadPanda(): Promise<void> {
     if (this.pandaLoaded) return
     try {
-      const data = await fetchJsonGz<{ chunks: PandaChunk[] }>(`${PLAY_BASE}/panda.json.gz`)
+      const [metaResp, root] = await Promise.all([
+        fetch(`${PLAY_BASE}/panda_meta.json`).then(r => r.json() as Promise<PandaMeta>),
+        loadPandaGlb(),
+      ])
       if (this.disposed) return
+      this.pandaPark = metaResp.park
+      const chunkByNode = new Map(metaResp.chunks.map(c => [c.node, c]))
       const matCache = new Map<string, THREE.MeshPhysicalMaterial>()
-      const geometries = await Promise.all(data.chunks.map(ch => fetchQMesh(ch.mesh)))
-      if (this.disposed) return
-      data.chunks.forEach((ch, idx) => {
-        if (!matCache.has(ch.mat)) {
-          const [r, g, b] = ch.rgba
-          const isWhite = ch.mat === 'white' || ch.mat === 'off_white'
-          const isBlue = ch.mat === 'light_blue'
-          const isGreen = ch.mat === 'green'
+
+      const meshes: THREE.Mesh[] = []
+      root.traverse(obj => {
+        if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh)
+      })
+
+      for (const mesh of meshes) {
+        let cur: THREE.Object3D | null = mesh
+        let meta: PandaMeta['chunks'][number] | undefined
+        while (cur && !meta) {
+          meta = chunkByNode.get(cur.name)
+          cur = cur.parent
+        }
+        if (!meta) continue
+        if (!matCache.has(meta.mat)) {
+          const [r, g, b] = meta.rgba
+          const isWhite = meta.mat === 'white' || meta.mat === 'off_white'
+          const isBlue = meta.mat === 'light_blue'
+          const isGreen = meta.mat === 'green'
           matCache.set(
-            ch.mat,
+            meta.mat,
             new THREE.MeshPhysicalMaterial({
               color: new THREE.Color(r, g, b),
-              roughness: isWhite ? 0.24 : isBlue || isGreen ? 0.2 : 0.44,
-              metalness: isWhite ? 0.06 : isBlue || isGreen ? 0.1 : 0.48,
-              clearcoat: isWhite ? 0.68 : 0.15,
-              clearcoatRoughness: 0.18,
+              roughness: isWhite ? 0.22 : isBlue || isGreen ? 0.18 : 0.42,
+              metalness: isWhite ? 0.06 : isBlue || isGreen ? 0.1 : 0.5,
+              clearcoat: isWhite ? 0.72 : 0.18,
+              clearcoatRoughness: 0.16,
               emissive: isBlue ? new THREE.Color(0x0b7ec2) : isGreen ? new THREE.Color(0x18b04c) : new THREE.Color(0),
-              emissiveIntensity: isBlue || isGreen ? 0.75 : 0,
-              envMapIntensity: 1.05,
+              emissiveIntensity: isBlue || isGreen ? 0.8 : 0,
+              envMapIntensity: 1.15,
             }),
           )
         }
-        const mesh = new THREE.Mesh(geometries[idx], matCache.get(ch.mat)!)
+        mesh.material = matCache.get(meta.mat)!
         mesh.castShadow = true
         mesh.receiveShadow = true
-        let grp = this.pandaBodies.get(ch.body)
+
+        let grp = this.pandaBodies.get(meta.body)
         if (!grp) {
           grp = new THREE.Group()
-          this.pandaBodies.set(ch.body, grp)
+          this.pandaBodies.set(meta.body, grp)
           this.pandaGroup.add(grp)
         }
-        grp.add(mesh)
-      })
-      this.pandaLoaded = true
-      if (this.manifest?.init_frame.panda) {
-        this.applyPandaPose(this.manifest.init_frame.panda)
+        const cloned = mesh.clone(false)
+        cloned.castShadow = true
+        cloned.receiveShadow = true
+        grp.add(cloned)
       }
+
+      this.pandaLoaded = true
+      this.parkPanda()
       this.touch(true)
     } catch (e) {
       console.warn('Panda load err:', e)
     }
   }
 
-  private applyPandaPose(panda: { rail_x: number; rail_y: number; links: Record<string, number[]> }): void {
-    this.gantryBridge.position.x = panda.rail_x
-    this.gantryCarriage.position.set(panda.rail_x, GANTRY_Y - 0.03, -panda.rail_y)
-    for (const [lname, arr] of Object.entries(panda.links)) {
+  private parkPanda(): void {
+    if (!this.pandaLoaded || !this.pandaPark) return
+    const p = this.pandaPark
+    this.gantryBridge.position.x = p.rail_x
+    this.gantryCarriage.position.set(p.rail_x, GANTRY_Y - 0.03, -p.rail_y)
+    for (const [lname, arr] of Object.entries(p.links)) {
       const grp = this.pandaBodies.get(lname)
       if (!grp) continue
       grp.position.set(arr[0], arr[2], -arr[1])
@@ -397,25 +540,23 @@ export class TeaseWorkbench3D {
     }
   }
 
-  private moveGantryOverhead(worldX: number, worldZ: number, toolY?: number): void {
-    const cx = Math.max(-1.05, Math.min(1.05, worldX))
-    const cz = Math.max(-0.68, Math.min(0.68, worldZ - 0.16))
+  private moveGantryOverhead(worldX: number, worldZ: number, targetY: number): void {
+    const cx = Math.max(-1.08, Math.min(1.08, worldX))
+    const cz = Math.max(-0.7, Math.min(0.7, worldZ - 0.15))
     this.gantryBridge.position.x = cx
     this.gantryCarriage.position.x = cx
     this.gantryCarriage.position.z = cz
 
-    if (!this.pandaLoaded || !this.manifest?.init_frame.panda) return
-    const ceilingY = this.manifest.hand_max_z
-    const wristY = typeof toolY === 'number'
-      ? Math.min(ceilingY, Math.max(0.11, toolY + 0.085))
-      : Math.min(ceilingY, 0.34)
+    if (!this.pandaLoaded) return
+    const ceilingY = this.manifest?.hand_max_z ?? 0.62
+    const wristY = Math.min(ceilingY, Math.max(0.11, targetY + 0.09))
     const wrist = new THREE.Vector3(worldX, wristY, worldZ)
     const shoulder = new THREE.Vector3(cx, GANTRY_Y - 0.08, cz)
     const elbow = shoulder.clone().lerp(wrist, 0.48)
     elbow.z -= 0.14
     elbow.y += 0.06
 
-    const linkAnchors: Record<string, THREE.Vector3> = {
+    const anchors: Record<string, THREE.Vector3> = {
       link0: shoulder,
       link1: shoulder.clone().lerp(elbow, 0.18),
       link2: shoulder.clone().lerp(elbow, 0.42),
@@ -428,10 +569,10 @@ export class TeaseWorkbench3D {
       left_finger: wrist.clone().add(new THREE.Vector3(-0.028, -0.025, 0)),
       right_finger: wrist.clone().add(new THREE.Vector3(0.028, -0.025, 0)),
     }
-    for (const [lname, targetPos] of Object.entries(linkAnchors)) {
+    for (const [lname, pos] of Object.entries(anchors)) {
       const grp = this.pandaBodies.get(lname)
       if (!grp) continue
-      grp.position.lerp(targetPos, 0.55)
+      grp.position.lerp(pos, 0.55)
     }
   }
 
@@ -475,16 +616,16 @@ export class TeaseWorkbench3D {
     const hits = this.raycaster.intersectObjects(this.worldRoot.children, true)
     for (const h of hits) {
       let cur: THREE.Object3D | null = h.object
-      while (cur && !cur.userData.asmId) cur = cur.parent
-      if (cur?.userData.asmId) {
-        const asmId = String(cur.userData.asmId)
+      while (cur && !cur.userData.nid) cur = cur.parent
+      if (cur?.userData.nid) {
+        const nid = String(cur.userData.nid)
         const now = performance.now()
-        if (asmId === this.lastClickAsm && now - this.lastClickMs < 360) {
-          this.callbacks.onInspectObject?.(asmId)
+        if (nid === this.lastClickNid && now - this.lastClickMs < 360) {
+          if (nid !== 'water') this.callbacks.onInspectObject?.(nid)
           this.lastClickMs = 0
         } else {
-          this.callbacks.onSelectObject?.(asmId)
-          this.lastClickAsm = asmId
+          this.callbacks.onSelectObject?.(nid)
+          this.lastClickNid = nid
           this.lastClickMs = now
         }
         return
@@ -493,39 +634,43 @@ export class TeaseWorkbench3D {
   }
 
   public setCameraPreset(preset: 'default' | 'top' | 'front'): void {
-    if (!this.manifest) return
     const aspect = Math.max(0.35, this.camera.aspect)
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov)
     const hHalfTan = Math.tan(vFovRad / 2) * aspect
-    // Compute exact horizontal fit distance for portrait phones/tablets so ALL objects stay cleanly inside view!
     const isPortrait = aspect < 1.05
-    const fitDist = isPortrait ? Math.min(5.2, Math.max(2.6, (1.16 / hHalfTan) * 1.08)) : 1.95
+    const fitDist = isPortrait ? Math.min(5.8, Math.max(3.15, (1.36 / hHalfTan) * 1.12)) : 2.02
     if (this.frontGantryBeam) this.frontGantryBeam.visible = !isPortrait && preset !== 'top'
 
     if (preset === 'top') {
-      const y = isPortrait ? Math.max(2.6, fitDist * 0.96) : 2.05
-      this.camera.position.set(0.0, y, isPortrait ? 0.55 : 0.35)
+      const y = isPortrait ? Math.max(2.65, fitDist * 0.96) : 2.12
+      this.camera.position.set(0.0, y, isPortrait ? 0.52 : 0.36)
       this.controls.target.set(0.0, 0.05, -0.02)
     } else if (preset === 'front') {
-      const z = isPortrait ? Math.max(2.3, fitDist * 0.95) : 1.55
-      this.camera.position.set(0.0, isPortrait ? 1.15 : 0.62, z)
+      const z = isPortrait ? Math.max(2.35, fitDist * 0.95) : 1.62
+      this.camera.position.set(0.0, isPortrait ? 1.16 : 0.62, z)
       this.controls.target.set(0.0, 0.12, -0.02)
+    } else if (isPortrait) {
+      const elev = THREE.MathUtils.degToRad(46)
+      this.controls.target.set(0.0, 0.05, 0.0)
+      this.camera.position.set(
+        0.0,
+        this.controls.target.y + Math.sin(elev) * fitDist,
+        this.controls.target.z + Math.cos(elev) * fitDist,
+      )
     } else {
-      const c = this.manifest.camera
-      const basePos = mjToThreePos(c.pos)
-      const baseTarget = mjToThreePos(c.target)
-      if (isPortrait) {
-        // Elevated ~46° three-quarter studio view that frames all objects cleanly & keeps the overhead gantry out of the sky
-        const elev = THREE.MathUtils.degToRad(46)
-        this.controls.target.set(0.0, 0.04, 0.02)
-        this.camera.position.set(
-          0.0,
-          this.controls.target.y + Math.sin(elev) * fitDist,
-          this.controls.target.z + Math.cos(elev) * fitDist,
-        )
+      // Generous Cycles studio 3/4 framing keeping ALL back-row badges cleanly below .tp-mission
+      // and framing tall 42 cm reach perches with generous headroom!
+      const nObjects = (this.manifest?.items.length ?? 4) + (this.manifest?.places.length ?? 2)
+      const hasHighPerch = (this.manifest?.hand_max_z ?? 0.62) <= 0.48
+      if (hasHighPerch) {
+        this.camera.position.set(0.0, 1.08, 2.04)
+        this.controls.target.set(0.0, 0.28, -0.08)
+      } else if (nObjects > 10) {
+        this.camera.position.set(0.0, 1.24, 2.06)
+        this.controls.target.set(0.0, 0.16, -0.14)
       } else {
-        this.camera.position.copy(basePos)
-        this.controls.target.copy(baseTarget)
+        this.camera.position.set(0.0, 1.12, 1.84)
+        this.controls.target.set(0.0, 0.14, -0.1)
       }
     }
     this.controls.update()
@@ -536,355 +681,496 @@ export class TeaseWorkbench3D {
     this.activeAnimCancel?.()
     this.activeAnimCancel = null
     this.busy = false
-    this.ballistics = []
-    for (const d of this.drops) this.dripGroup.remove(d.mesh)
+    for (const d of this.drops) this.vfxGroup.remove(d.mesh)
     this.drops = []
+    for (const s of this.shards) this.vfxGroup.remove(s.mesh)
+    this.shards = []
     while (this.ropeGroup.children.length) this.ropeGroup.remove(this.ropeGroup.children[0])
     while (this.worldRoot.children.length) this.worldRoot.remove(this.worldRoot.children[0])
     while (this.contactShadowGroup.children.length) this.contactShadowGroup.remove(this.contactShadowGroup.children[0])
     for (const l of this.heatLights) this.scene.remove(l)
     this.heatLights = []
-    if (this.ceilingRing) {
-      this.scene.remove(this.ceilingRing)
-      this.ceilingRing = null
-    }
-    this.bodyGroups.clear()
-    this.bodyInitPos.clear()
-    this.bodyInitQuat.clear()
-    this.bodyMetaMap.clear()
-    this.asmMetaMap.clear()
-    this.asmBodyList.clear()
-    this.wettableMats.clear()
-    this.vesselWaterMeshes.clear()
+    for (const r of this.ceilingRings) this.scene.remove(r)
+    this.ceilingRings = []
+
+    this.itemsByNid.clear()
+    this.placesByNid.clear()
+    this.entityGroups.clear()
+    this.entityInitPos.clear()
+    this.entityInitYaw.clear()
+    this.placeBeforeGroups.clear()
+    this.placeAfterGroups.clear()
     this.contactShadows.clear()
+    this.waterTubGroup = null
+
+    this.solvedPlaces.clear()
+    this.freedItems.clear()
+    this.craftedItems.clear()
+    this.lashes = []
+    this.declaredNoneOk = false
   }
 
-  public async loadScene(slug: string): Promise<PlaySceneManifest> {
-    await loadMaterialsManifest()
-    const man = await fetchJsonGz<PlaySceneManifest>(`${PLAY_BASE}/scenes/${slug}.json.gz`)
-    if (this.disposed) return man
+  private buildWaterBasin(posXY: [number, number]): THREE.Group {
+    const grp = new THREE.Group()
+    grp.userData.nid = 'water'
+    const W = 0.34
+    const D = 0.25
+    const H = 0.125
+    const T = 0.01
+
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf4fbff,
+      roughness: 0.04,
+      metalness: 0.0,
+      transmission: 0.9,
+      ior: 1.5,
+      thickness: 0.025,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.9,
+      transparent: true,
+      opacity: 1.0,
+    })
+
+    const addWall = (sx: number, sy: number, sz: number, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), glassMat)
+      m.position.set(x, y, z)
+      m.receiveShadow = true
+      m.userData.nid = 'water'
+      grp.add(m)
+    }
+    // Base + 4 crystal acrylic walls
+    addWall(W, T, D, 0, T * 0.5, 0)
+    addWall(W, H, T, 0, H * 0.5, D * 0.5 - T * 0.5)
+    addWall(W, H, T, 0, H * 0.5, -D * 0.5 + T * 0.5)
+    addWall(T, H, D - 2 * T, W * 0.5 - T * 0.5, H * 0.5, 0)
+    addWall(T, H, D - 2 * T, -W * 0.5 + T * 0.5, H * 0.5, 0)
+
+    // Glistening translucent 3D water volume inside
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc2ecff,
+      roughness: 0.025,
+      metalness: 0.0,
+      transmission: 0.9,
+      ior: 1.333,
+      thickness: 0.16,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.16, 0.16),
+      attenuationColor: new THREE.Color(0x1680b8),
+      attenuationDistance: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.02,
+      transparent: true,
+      opacity: 0.92,
+      envMapIntensity: 2.2,
+    })
+    const wVol = new THREE.Mesh(new THREE.BoxGeometry(W - 2.3 * T, H * 0.72, D - 2.3 * T), waterMat)
+    wVol.position.set(0, T + H * 0.36, 0)
+    wVol.userData.nid = 'water'
+    wVol.userData.isWaterMesh = true
+    grp.add(wVol)
+
+    const p = xyToWorld(posXY, 0)
+    grp.position.copy(p)
+    this.waterTubPos.copy(p)
+    return grp
+  }
+
+  private addContactShadow(nid: string, sx: number, sz: number, pos: THREE.Vector3, visible: boolean): void {
+    const sh = new THREE.Mesh(
+      this.contactShadowGeo,
+      new THREE.MeshBasicMaterial({ map: this.contactShadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
+    )
+    sh.rotation.x = -Math.PI / 2
+    sh.scale.set(Math.max(0.12, sx * 1.48), Math.max(0.12, sz * 1.48), 1)
+    sh.position.set(pos.x, 0.0014, pos.z)
+    sh.visible = visible
+    this.contactShadowGroup.add(sh)
+    this.contactShadows.set(nid, sh)
+  }
+
+  public async loadScene(slug: string): Promise<UniverseSceneManifest> {
+    const gen = ++this.sceneLoadGen
+    await loadAssetsManifest()
+    const man = await fetchJsonGz<UniverseSceneManifest>(`${PLAY_BASE}/scenes/${slug}.json.gz`)
+    if (this.disposed || gen !== this.sceneLoadGen) return man
 
     this.clearWorld()
     this.manifest = man
-    this.sim = this.freshSimState()
-    this.sim.hostedNow = { ...man.hosted_in }
 
-    for (const a of man.assemblies) {
-      this.asmMetaMap.set(a.asm_id, a)
-      this.asmBodyList.set(a.asm_id, [])
+    for (const it of man.items) this.itemsByNid.set(it.nid, it)
+    for (const pl of man.places) this.placesByNid.set(pl.nid, pl)
+
+    // Pre-fetch ALL real Blender Cycles GLBs for visible items + places (.before) in parallel!
+    const drawKeys = new Set<string>()
+    for (const it of man.items) drawKeys.add(it.draw_key)
+    for (const pl of man.places) {
+      drawKeys.add(pl.draw_before)
+      if (pl.draw_after) drawKeys.add(pl.draw_after)
     }
+    const onTex = () => this.touch(false)
+    await Promise.all([...drawKeys].map(dk => loadCyclesAssetGroup(dk, onTex).catch(() => null)))
+    if (this.disposed || gen !== this.sceneLoadGen) return man
 
-    // Batch-fetch all unique qmeshes needed by this scene in parallel!
-    const uniqueHashes = new Set<string>()
-    for (const b of man.bodies) {
-      for (const ch of b.chunks) uniqueHashes.add(ch.mesh)
-    }
-    await Promise.all([...uniqueHashes].map(h => fetchQMesh(h)))
-    if (this.disposed) return man
+    // 1. Place all sculpted real Cycles places (.before visible, .after pre-mounted hidden!)
+    for (const pl of man.places) {
+      const container = new THREE.Group()
+      container.userData.nid = pl.nid
+      const pos = xyToWorld(pl.pos_xy, 0)
+      const yaw = THREE.MathUtils.degToRad(pl.yaw_deg || 0)
+      container.position.copy(pos)
+      container.rotation.y = yaw
 
-    const poses = man.init_frame.poses
-    for (const b of man.bodies) {
-      this.bodyMetaMap.set(b.body, b)
-      const list = this.asmBodyList.get(b.asm_id)
-      if (list) list.push(b.body)
+      const gBefore = await loadCyclesAssetGroup(pl.draw_before, onTex)
+      gBefore.traverse(o => { o.userData.nid = pl.nid })
+      container.add(gBefore)
+      this.placeBeforeGroups.set(pl.nid, gBefore)
 
-      const grp = new THREE.Group()
-      grp.userData.bodyName = b.body
-      grp.userData.asmId = b.asm_id
-      grp.userData.partId = b.part_id
-
-      for (const ch of b.chunks) {
-        const geo = await fetchQMesh(ch.mesh)
-        let mat: THREE.Material
-        if (ch.draw_meta) {
-          mat = getCyclesMaterial(ch.draw_meta, () => this.touch(false))
-        } else {
-          const unique = Boolean(b.wettable && (ch.mat === 'dry_mortar' || ch.mat === 'soil_dry'))
-          const pbr = getPBRMaterial(ch.mat, unique, () => this.touch(false))
-          if (unique) this.wettableMats.set(b.body, pbr)
-          mat = pbr
+      if (pl.draw_after && pl.draw_after !== pl.draw_before) {
+        const gAfter = await loadCyclesAssetGroup(pl.draw_after, onTex).catch(() => null)
+        if (gAfter) {
+          gAfter.visible = false
+          gAfter.traverse(o => { o.userData.nid = pl.nid })
+          container.add(gAfter)
+          this.placeAfterGroups.set(pl.nid, gAfter)
         }
-        const mesh = new THREE.Mesh(geo, mat)
-        const isGlass = ch.draw_meta
-          ? ['glass', 'ice', 'liquid', 'film', 'flame'].includes(ch.draw_meta.mat_kind)
-          : ch.mat.includes('glass') || ch.mat === 'ice'
-        mesh.castShadow = !isGlass
-        mesh.receiveShadow = true
-        mesh.userData.asmId = b.asm_id
-        grp.add(mesh)
       }
 
-      const arr = poses[b.body]
-      if (arr) {
-        grp.position.set(arr[0], arr[2], -arr[1])
-        grp.quaternion.set(arr[4], arr[6], -arr[5], arr[3])
-        const sc = arr[7] ?? 1
-        grp.visible = sc > 0.005
-        grp.scale.setScalar(sc > 0.005 ? sc : 1)
-      }
-      this.bodyInitPos.set(b.body, grp.position.clone())
-      this.bodyInitQuat.set(b.body, grp.quaternion.clone())
-      this.bodyGroups.set(b.body, grp)
-      this.worldRoot.add(grp)
+      this.worldRoot.add(container)
+      this.entityGroups.set(pl.nid, container)
+      this.entityInitPos.set(pl.nid, pos.clone())
+      this.entityInitYaw.set(pl.nid, yaw)
 
-      // Soft tabletop contact shadow for primary bodies
-      if (b.part_id === 'body' && !man.hosted_in[b.asm_id]) {
-        const box = new THREE.Box3().setFromObject(grp)
-        const sz = box.getSize(new THREE.Vector3())
-        const sh = new THREE.Mesh(
-          this.contactShadowGeo,
-          new THREE.MeshBasicMaterial({ map: this.contactShadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
-        )
-        sh.rotation.x = -Math.PI / 2
-        sh.scale.set(Math.max(0.11, sz.x * 1.45), Math.max(0.11, sz.z * 1.45), 1)
-        sh.position.set(grp.position.x, 0.0014, grp.position.z)
-        this.contactShadowGroup.add(sh)
-        this.contactShadows.set(b.body, sh)
-      }
+      const meta = getAssetMeta(pl.draw_before)
+      const sx = meta?.s?.[0] ?? 0.28
+      const sz = meta?.s?.[1] ?? 0.28
+      this.addContactShadow(pl.nid, sx, sz, pos, true)
 
-      // Warm point light for glowing heat sources
-      const asm = this.asmMetaMap.get(b.asm_id)
-      if (b.part_id === 'body' && asm?.capabilities.is_heat) {
-        const pl = new THREE.PointLight(0xff8e36, 0.55, 0.55)
-        pl.position.set(grp.position.x, grp.position.y + 0.09, grp.position.z)
-        this.scene.add(pl)
-        this.heatLights.push(pl)
-      }
-    }
-
-    // Build translucent 3D water volumes for basins & cylinders
-    const vessels = man.init_frame.fluid_state?.vessels ?? {}
-    for (const [vname, vinfo] of Object.entries(vessels)) {
-      const parentGrp = this.bodyGroups.get(vname)
-      if (!parentGrp) continue
-      const geo =
-        vinfo.kind === 'box_basin'
-          ? new THREE.BoxGeometry((vinfo.hx ?? 0.12) * 1.96, 1.0, (vinfo.hy ?? 0.09) * 1.96)
-          : new THREE.CylinderGeometry((vinfo.r_in ?? 0.048) * 0.95, (vinfo.r_in ?? 0.048) * 0.95, 1.0, 32)
-      const wMat = new THREE.MeshPhysicalMaterial({
-        color: 0xc2ecff,
-        roughness: 0.03,
-        metalness: 0.0,
-        transmission: 0.9,
-        ior: 1.333,
-        thickness: 0.14,
-        normalMap: this.waterNormalTex,
-        normalScale: new THREE.Vector2(0.14, 0.14),
-        attenuationColor: new THREE.Color(0x1680b8),
-        attenuationDistance: 0.3,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.02,
-        transparent: true,
-        opacity: 0.9,
-        envMapIntensity: 2.1,
-      })
-      const wMesh = new THREE.Mesh(geo, wMat)
-      wMesh.userData.isWaterMesh = true
-      wMesh.renderOrder = 2
-      const h = vinfo.fill_z || 0
-      wMesh.visible = h > 0.006 && vinfo.count >= 6
-      if (wMesh.visible) {
-        wMesh.scale.set(1, h, 1)
-        wMesh.position.set(0, vinfo.z_floor + h * 0.5, 0)
-      }
-      parentGrp.add(wMesh)
-      this.vesselWaterMeshes.set(vname, { mesh: wMesh, info: { ...vinfo } })
-    }
-
-    // Cyan 42cm gripper ceiling ring on height-limited high-perch tables
-    if (man.hand_max_z < 0.55) {
-      const perchAsm = man.assemblies.find(a => typeof a.capabilities.shelf_z === 'number')
-      const perchGrp = perchAsm ? this.bodyGroups.get(`${perchAsm.asm_id}__body`) : null
-      if (perchGrp) {
+      // Cyan 42 cm gripper ceiling indicator around height-limited perches!
+      const hCap = pl.hand_max_z ?? (pl.kind === 'reach_cavity' && man.hand_max_z <= 0.45 ? man.hand_max_z : null)
+      if (hCap !== null && hCap <= 0.48) {
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.145, 0.162, 48),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.62, side: THREE.DoubleSide }),
+          new THREE.RingGeometry(0.16, 0.18, 48),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.68, side: THREE.DoubleSide }),
         )
         ring.rotation.x = -Math.PI / 2
-        ring.position.set(perchGrp.position.x, man.hand_max_z, perchGrp.position.z)
+        ring.position.set(pos.x, hCap, pos.z)
         this.scene.add(ring)
-        this.ceilingRing = ring
+        this.ceilingRings.push(ring)
       }
     }
 
-    if (this.pandaLoaded && man.init_frame.panda) {
-      this.applyPandaPose(man.init_frame.panda)
+    // 2. Place all real Cycles items (visible on table, or hidden if inside a sealed place / uncrafted!)
+    for (const it of man.items) {
+      const container = new THREE.Group()
+      container.userData.nid = it.nid
+      const gItem = await loadCyclesAssetGroup(it.draw_key, onTex)
+      gItem.traverse(o => { o.userData.nid = it.nid })
+      container.add(gItem)
+
+      const visibleNow = !it.loc && !it.crafted_from
+      const pos = xyToWorld(it.pos_xy, 0)
+      const yaw = THREE.MathUtils.degToRad(it.yaw_deg || 0)
+      container.position.copy(pos)
+      container.rotation.y = yaw
+      container.visible = visibleNow
+
+      this.worldRoot.add(container)
+      this.entityGroups.set(it.nid, container)
+      this.entityInitPos.set(it.nid, pos.clone())
+      this.entityInitYaw.set(it.nid, yaw)
+
+      const meta = getAssetMeta(it.draw_key)
+      const sx = meta?.s?.[0] ?? it.size_m[0] ?? 0.16
+      const sz = meta?.s?.[1] ?? it.size_m[1] ?? 0.16
+      this.addContactShadow(it.nid, sx, sz, pos, visibleNow)
+
+      // Warm point light for active heat sources (lit lamps, red-hot pans, heated irons)
+      if (visibleNow && (it.specs.heat_C ?? 0) >= 120) {
+        const plLight = new THREE.PointLight(0xff8e36, 0.65, 0.62)
+        plLight.position.set(pos.x, pos.y + 0.11, pos.z)
+        this.scene.add(plLight)
+        this.heatLights.push(plLight)
+      }
     }
 
+    // 3. Optional crystal-clear 3D Water Basin [W]
+    if (man.water) {
+      const tub = this.buildWaterBasin(man.water.pos_xy)
+      this.waterTubGroup = tub
+      this.worldRoot.add(tub)
+      this.entityGroups.set('water', tub)
+      this.addContactShadow('water', 0.36, 0.27, tub.position, true)
+    }
+
+    this.parkPanda()
     this.setCameraPreset('default')
     this.touch(true)
     this.pushBadges(true)
+    this.callbacks.onStateChange?.()
     this.callbacks.onReady?.()
     return man
   }
 
   public resetCurrentScene(): void {
     if (!this.manifest) return
-    const man = this.manifest
     this.activeAnimCancel?.()
     this.activeAnimCancel = null
     this.busy = false
-    this.ballistics = []
-    for (const d of this.drops) this.dripGroup.remove(d.mesh)
+    for (const d of this.drops) this.vfxGroup.remove(d.mesh)
     this.drops = []
+    for (const s of this.shards) this.vfxGroup.remove(s.mesh)
+    this.shards = []
     while (this.ropeGroup.children.length) this.ropeGroup.remove(this.ropeGroup.children[0])
 
-    this.sim = this.freshSimState()
-    this.sim.hostedNow = { ...man.hosted_in }
+    this.solvedPlaces.clear()
+    this.freedItems.clear()
+    this.craftedItems.clear()
+    this.lashes = []
+    this.declaredNoneOk = false
 
-    const poses = man.init_frame.poses
-    for (const [bname, grp] of this.bodyGroups.entries()) {
-      const p0 = this.bodyInitPos.get(bname)
-      const q0 = this.bodyInitQuat.get(bname)
+    for (const pl of this.manifest.places) {
+      const gB = this.placeBeforeGroups.get(pl.nid)
+      const gA = this.placeAfterGroups.get(pl.nid)
+      if (gB) gB.visible = true
+      if (gA) gA.visible = false
+    }
+
+    for (const it of this.manifest.items) {
+      const grp = this.entityGroups.get(it.nid)
+      if (!grp) continue
+      const p0 = this.entityInitPos.get(it.nid)
+      const y0 = this.entityInitYaw.get(it.nid) ?? 0
       if (p0) grp.position.copy(p0)
-      if (q0) grp.quaternion.copy(q0)
-      const arr = poses[bname]
-      const sc = arr ? (arr[7] ?? 1) : 1
-      grp.visible = sc > 0.005
-      grp.scale.setScalar(sc > 0.005 ? sc : 1)
-      const sh = this.contactShadows.get(bname)
-      if (sh) {
-        sh.position.x = grp.position.x
-        sh.position.z = grp.position.z
-        sh.visible = grp.visible
+      grp.rotation.set(0, y0, 0)
+      const vis = !it.loc && !it.crafted_from
+      grp.visible = vis
+      const sh = this.contactShadows.get(it.nid)
+      if (sh && p0) {
+        sh.position.set(p0.x, 0.0014, p0.z)
+        sh.visible = vis
       }
     }
 
-    // Reset water & wettable beds
-    const vessels = man.init_frame.fluid_state?.vessels ?? {}
-    for (const [vname, rec] of this.vesselWaterMeshes.entries()) {
-      const v0 = vessels[vname]
-      if (!v0) continue
-      rec.info = { ...v0 }
-      const h = v0.fill_z || 0
-      rec.mesh.visible = h > 0.006 && v0.count >= 6
-      if (rec.mesh.visible) {
-        rec.mesh.scale.set(1, h, 1)
-        rec.mesh.position.set(0, v0.z_floor + h * 0.5, 0)
-      }
-    }
-    for (const mat of this.wettableMats.values()) {
-      mat.color.setHex(0xffffff)
-      mat.roughness = 1.0
-    }
-    if (this.pandaLoaded && man.init_frame.panda) {
-      this.applyPandaPose(man.init_frame.panda)
-    }
+    this.parkPanda()
     this.touch(true)
     this.pushBadges(true)
+    this.callbacks.onStateChange?.()
   }
 
-  public getManifest(): PlaySceneManifest | null {
-    return this.manifest
+  public isItemAvailable(it: UniverseItem): boolean {
+    if (it.loc && !this.freedItems.has(it.nid) && !this.solvedPlaces.has(it.loc)) return false
+    if (it.crafted_from && !this.craftedItems.has(it.nid)) return false
+    return true
   }
 
-  public isBusy(): boolean {
-    return this.busy
+  public getEntityByNid(nid: string): InspectableEntity | null {
+    if (!this.manifest) return null
+    if (nid === 'water' && this.manifest.water) {
+      return {
+        nid: 'water',
+        letter: this.manifest.water.letter,
+        kind: 'water',
+        en: 'Water Basin',
+        zh: '透明储水槽',
+        drawKey: '',
+        hosts: [],
+        unlocked: true,
+      }
+    }
+    const it = this.itemsByNid.get(nid)
+    if (it) {
+      return {
+        nid: it.nid,
+        letter: it.letter,
+        kind: 'item',
+        en: it.en,
+        zh: it.zh,
+        drawKey: it.draw_key,
+        item: it,
+        hosts: [],
+        unlocked: this.isItemAvailable(it),
+      }
+    }
+    const pl = this.placesByNid.get(nid)
+    if (pl) {
+      const unlocked = this.solvedPlaces.has(pl.nid)
+      const hosts = this.manifest.items.filter(x => x.loc === pl.nid || x.crafted_from === pl.nid)
+      return {
+        nid: pl.nid,
+        letter: pl.letter,
+        kind: 'place',
+        en: pl.en,
+        zh: pl.zh,
+        drawKey: unlocked && pl.draw_after ? pl.draw_after : pl.draw_before,
+        place: pl,
+        hosts,
+        unlocked,
+      }
+    }
+    return null
   }
 
-  private getAsmGroup(asmId: string, partId = 'body'): THREE.Group | null {
-    return this.bodyGroups.get(`${asmId}__${partId}`) ?? null
-  }
-
-  private getPartsByRole(asmId: string, role: string): THREE.Group[] {
-    const out: THREE.Group[] = []
-    for (const bname of this.asmBodyList.get(asmId) ?? []) {
-      const m = this.bodyMetaMap.get(bname)
-      const g = this.bodyGroups.get(bname)
-      if (m && g && m.detachable_role === role) out.push(g)
+  public getAllEntities(): InspectableEntity[] {
+    if (!this.manifest) return []
+    const out: InspectableEntity[] = []
+    for (const pl of this.manifest.places) {
+      const e = this.getEntityByNid(pl.nid)
+      if (e) out.push(e)
+    }
+    if (this.manifest.water) {
+      const e = this.getEntityByNid('water')
+      if (e) out.push(e)
+    }
+    for (const it of this.manifest.items) {
+      const e = this.getEntityByNid(it.nid)
+      if (e) out.push(e)
     }
     return out
   }
 
-  private getHostedToolsIn(containerId: string): string[] {
-    return Object.entries(this.sim.hostedNow)
-      .filter(([, cid]) => cid === containerId)
-      .map(([tid]) => tid)
+  public getNidByLetter(letter: string): string | null {
+    if (!this.manifest) return null
+    if (this.manifest.water?.letter === letter) return 'water'
+    const it = this.manifest.items.find(x => x.letter === letter)
+    if (it) return it.nid
+    const pl = this.manifest.places.find(x => x.letter === letter)
+    if (pl) return pl.nid
+    return null
   }
 
-  private releaseHostedTools(containerId: string, liftOffset?: THREE.Vector3): void {
-    const hosted = this.getHostedToolsIn(containerId)
-    for (const tid of hosted) {
-      delete this.sim.hostedNow[tid]
-      const grp = this.getAsmGroup(tid)
-      if (grp && liftOffset) grp.position.add(liftOffset)
+  public resolveAutoVerb(slotA: string | null, slotB: string | null, slotC: string | null): Verb {
+    if (!this.manifest || !slotA || !slotB) return 'pound'
+    // 3 slots: either tie(cord, tip, ext) OR contain(vessel, water, place)
+    if (slotC) {
+      if (slotA === 'water' || slotB === 'water' || slotC === 'water') return 'contain'
+      return 'tie'
     }
-  }
+    if (slotA === 'water' || slotB === 'water') return 'contain'
 
-  public isContainerUnlocked(cid: string): boolean {
-    return (
-      this.sim.shattered.has(cid) ||
-      this.sim.opened.has(cid) ||
-      this.sim.melted.has(cid) ||
-      this.sim.corkFloated.has(cid) ||
-      this.sim.pulledOut.has(cid) ||
-      this.sim.ballOut.has(cid) ||
-      this.sim.highDropped.has(cid)
-    )
-  }
+    const itA = this.itemsByNid.get(slotA)
+    const plB = this.placesByNid.get(slotB)
+    const itB = this.itemsByNid.get(slotB)
+    const plA = this.placesByNid.get(slotA)
 
-  public resolveAutoVerb(toolId: string, targetId: string, extraId?: string | null): Verb {
-    const tool = this.asmMetaMap.get(toolId)
-    const targ = this.asmMetaMap.get(targetId)
-    if (!tool || !targ) return 'pound'
-    if (extraId || tool.capabilities.is_rope) return 'tie'
+    const item = itA ?? itB
+    const place = plB ?? plA
+    if (item && place) {
+      const allowed = this.manifest.compat[item.nid]?.[place.nid]
+      if (allowed && allowed.length > 0) return allowed[0] as Verb
+      // Also check lashed tool compatibility
+      const lashMatch = this.findMatchingLash(item.nid, place.nid)
+      if (lashMatch) return lashMatch.atom as Verb
 
-    const tc = tool.capabilities
-    const targParts = new Set((this.asmBodyList.get(targetId) ?? []).map(b => this.bodyMetaMap.get(b)?.part_id))
-    const targRoles = new Set((this.asmBodyList.get(targetId) ?? []).map(b => this.bodyMetaMap.get(b)?.detachable_role))
-
-    if (targRoles.has('branch')) return 'cut'
-    if (targRoles.has('strap')) return 'cut'
-    if (targRoles.has('wax')) return 'heat'
-    if (targRoles.has('nail')) return 'pry'
-    if (targRoles.has('intact_cover')) return 'pound'
-    if (targParts.has('cork') || this.wettableMats.has(`${targetId}__body`)) return 'contain'
-    if (targParts.has('ball')) return 'poke'
-    if (targParts.has('suitcase') || typeof targ.capabilities.gap_h === 'number') return 'hook'
-    if (targParts.has('goal_box') || typeof targ.capabilities.shelf_z === 'number') return 'hook'
-
-    if (tc.is_heat) return 'heat'
-    if (tc.is_sharp) return 'cut'
-    if (tc.waterproof !== undefined) return 'contain'
-    if (tc.is_hook) return 'hook'
-    if ((tc.yield_torque_nm ?? 0) >= 18) return 'pry'
+      // Infer from place physical kind or fluid_mode
+      if (place.fluid_mode) return 'contain'
+      if (place.kind === 'fluid_cavity') return 'contain'
+      if (place.kind === 'tie_target') return 'tie'
+      if (place.kind === 'reach_cavity') return place.poke_reach_m && !place.hook_reach_m ? 'poke' : 'hook'
+      if (place.kind === 'hinged_lid') return place.cut_res && !place.pry_Nm ? 'cut' : 'pry'
+      if (place.melt_C || place.ignite_C) return 'heat'
+      if (place.cut_res && !place.break_J) return 'cut'
+      if (place.pry_Nm && !place.break_J) return 'pry'
+      return 'pound'
+    }
+    if (itA && itB) return 'tie'
     return 'pound'
+  }
+
+  private findMatchingLash(toolNid: string, placeNid: string): { atom: string; lash: ActiveLash } | null {
+    if (!this.manifest) return null
+    for (const lash of this.lashes) {
+      if (lash.tipNid !== toolNid && lash.extNid !== toolNid) continue
+      const hit = this.manifest.lash_compat.find(
+        lc =>
+          lc.place === placeNid &&
+          ((lc.tip === lash.tipNid && lc.ext === lash.extNid) ||
+            (lc.tip === lash.extNid && lc.ext === lash.tipNid)),
+      )
+      if (hit) return { atom: hit.atom, lash }
+    }
+    return null
   }
 
   private checkGoalDone(): boolean {
     if (!this.manifest) return false
-    if (this.manifest.is_negative) return this.sim.declaredNoneOk
-    const gcs = this.manifest.goal_conditions
-    if (!gcs || gcs.length === 0) return false
-    return gcs.every(gc => {
-      const t = gc.target
-      switch (gc.kind) {
-        case 'shatter': return this.sim.shattered.has(t)
-        case 'lid_open': return this.sim.opened.has(t) || this.sim.melted.has(t)
-        case 'melt': return this.sim.melted.has(t)
-        case 'ball_out': return this.sim.ballOut.has(t)
-        case 'cork_float': return this.sim.corkFloated.has(t)
-        case 'wet_bed': return this.sim.bedWetted.has(t)
-        case 'pull_out': return this.sim.pulledOut.has(t)
-        case 'high_drop': return this.sim.highDropped.has(t)
-        case 'negative_none': return this.sim.declaredNoneOk
-        default: return false
-      }
-    })
+    if (this.manifest.is_negative) return this.declaredNoneOk
+    if (this.manifest.scene_id === 'sandbox/all_8_atoms') {
+      return this.manifest.places.every(p => this.solvedPlaces.has(p.nid))
+    }
+    if (this.manifest.goal_type === 'fetch' && this.manifest.goal_item) {
+      const gi = this.itemsByNid.get(this.manifest.goal_item)
+      return gi ? this.isItemAvailable(gi) : false
+    }
+    if (this.manifest.goal_place) {
+      return this.solvedPlaces.has(this.manifest.goal_place)
+    }
+    return false
   }
 
-  private animateDuration(ms: number, onStep: (t: number) => void): Promise<void> {
+  private spawnDrops(origin: THREE.Vector3, count: number, colorHex: number, spread = 0.032, grav = WATER_GRAV): void {
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: colorHex,
+      roughness: 0.08,
+      metalness: 0.0,
+      transmission: 0.72,
+      ior: 1.333,
+      transparent: true,
+      opacity: 0.9,
+    })
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.dropGeo, mat)
+      mesh.position.copy(origin).add(
+        new THREE.Vector3((Math.random() - 0.5) * spread, (Math.random() - 0.5) * 0.02, (Math.random() - 0.5) * spread),
+      )
+      mesh.scale.setScalar(0.65 + Math.random() * 0.65)
+      this.vfxGroup.add(mesh)
+      this.drops.push({
+        mesh,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 0.28, (Math.random() - 0.3) * 0.22, (Math.random() - 0.5) * 0.28),
+        floorY: 0.009,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.45,
+        grav,
+      })
+    }
+    this.touch(false)
+  }
+
+  private spawnShards(origin: THREE.Vector3, colorHex = 0xd8d2c6, count = 14): void {
+    const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.08 })
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.shardGeo, mat)
+      mesh.position.copy(origin).add(new THREE.Vector3((Math.random() - 0.5) * 0.09, 0.06 + Math.random() * 0.08, (Math.random() - 0.5) * 0.09))
+      mesh.scale.set(0.6 + Math.random() * 1.1, 0.4 + Math.random() * 0.8, 0.6 + Math.random() * 1.0)
+      mesh.castShadow = true
+      this.vfxGroup.add(mesh)
+      const ang = Math.random() * Math.PI * 2
+      const spd = 0.55 + Math.random() * 0.95
+      this.shards.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 0.7 + Math.random() * 0.9, Math.sin(ang) * spd),
+        angVel: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
+        floorY: 0.014,
+        bounces: 0,
+        life: 0,
+      })
+    }
+    this.touch(true)
+  }
+
+  private runAnim(durationMs: number, stepFn: (u: number) => void): Promise<void> {
     return new Promise(resolve => {
-      const start = performance.now()
+      const t0 = performance.now()
       let cancelled = false
       this.activeAnimCancel = () => {
         cancelled = true
         resolve()
       }
       const tick = (now: number) => {
-        if (this.disposed || cancelled) return
-        const u = Math.min(1, (now - start) / Math.max(1, ms))
-        onStep(u)
+        if (cancelled || this.disposed) return
+        const u = Math.min(1, (now - t0) / Math.max(1, durationMs))
+        stepFn(u)
         this.touch(true)
         if (u < 1) {
           requestAnimationFrame(tick)
@@ -897,1145 +1183,919 @@ export class TeaseWorkbench3D {
     })
   }
 
-  private spawnDroplet(origin: THREE.Vector3, vel: THREE.Vector3, colorHex: number, floorY = 0.008, scale = 1.0): void {
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: colorHex,
-      roughness: 0.08,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.85,
-      clearcoat: 1.0,
-    })
-    const mesh = new THREE.Mesh(this.dropGeo, mat)
-    mesh.position.copy(origin)
-    mesh.scale.setScalar(scale)
-    this.dripGroup.add(mesh)
-    this.drops.push({ mesh, vel: vel.clone(), floorY, life: 0, maxLife: 1.15 })
+  private syncItemShadow(nid: string): void {
+    const grp = this.entityGroups.get(nid)
+    const sh = this.contactShadows.get(nid)
+    if (!grp || !sh) return
+    sh.visible = grp.visible
+    sh.position.set(grp.position.x, 0.0014, grp.position.z)
+    const liftFade = Math.max(0.18, 1 - grp.position.y * 1.5)
+    ;(sh.material as THREE.MeshBasicMaterial).opacity = 0.72 * liftFade
   }
 
-  private swingHingeLid(targetId: string, deg = 118): Promise<void> {
-    const lidGrp = this.getAsmGroup(targetId, 'lid')
-    const hmeta = this.manifest?.hinges[`${targetId}__lid`]
-    if (!lidGrp) return Promise.resolve()
-    const startPos = lidGrp.position.clone()
-    const startQuat = lidGrp.quaternion.clone()
-
-    // Hinge axis & pivot in MuJoCo -> Three.js Y-up
-    const pivotLocal = hmeta ? mjToThreePos(hmeta.joint_pos) : new THREE.Vector3(0, 0, -0.07)
-    const axisLocal = hmeta ? mjToThreePos(hmeta.joint_axis).normalize() : new THREE.Vector3(1, 0, 0)
-    const pivotWorld = startPos.clone().add(pivotLocal.clone().applyQuaternion(startQuat))
-    const axisWorld = axisLocal.clone().applyQuaternion(startQuat).normalize()
-    const r0 = startPos.clone().sub(pivotWorld)
-
-    const targetRad = hmeta
-      ? Math.max(Math.abs(hmeta.joint_range[0]), Math.abs(hmeta.joint_range[1])) * (hmeta.joint_range[1] >= Math.abs(hmeta.joint_range[0]) ? 1 : -1) * 0.88
-      : -(deg * Math.PI) / 180
-    const qRot = new THREE.Quaternion()
-
-    return this.animateDuration(520, u => {
-      const a = easeInOut(u) * targetRad
-      qRot.setFromAxisAngle(axisWorld, a)
-      lidGrp.position.copy(pivotWorld).add(r0.clone().applyQuaternion(qRot))
-      lidGrp.quaternion.copy(qRot).multiply(startQuat)
-    })
-  }
-
-  private launchBallistic(grp: THREE.Group, vel: THREE.Vector3, angVel: THREE.Vector3, floorY = 0.014): void {
-    this.ballistics.push({ grp, vel, angVel, floorY, bounces: 0, active: true })
-  }
-
-  private updateShadowForBody(bname: string): void {
-    const grp = this.bodyGroups.get(bname)
-    const sh = this.contactShadows.get(bname)
-    if (grp && sh) {
-      sh.position.x = grp.position.x
-      sh.position.z = grp.position.z
-      sh.visible = grp.visible
+  private syncLashedCompanion(toolNid: string): void {
+    const grp = this.entityGroups.get(toolNid)
+    if (!grp) return
+    for (const l of this.lashes) {
+      if (l.tipNid === toolNid) {
+        const ext = this.entityGroups.get(l.extNid)
+        if (ext) {
+          const worldOff = l.offsetInTip.clone().applyQuaternion(grp.quaternion)
+          ext.position.copy(grp.position).add(worldOff)
+          ext.quaternion.copy(grp.quaternion).multiply(l.relQuat)
+          this.syncItemShadow(l.extNid)
+        }
+        l.ropeMesh.position.copy(grp.position).add(l.offsetInTip.clone().multiplyScalar(0.5).applyQuaternion(grp.quaternion))
+        l.ropeMesh.quaternion.copy(grp.quaternion)
+      } else if (l.extNid === toolNid) {
+        const tip = this.entityGroups.get(l.tipNid)
+        if (tip) {
+          const invOff = l.offsetInTip.clone().negate().applyQuaternion(grp.quaternion)
+          tip.position.copy(grp.position).add(invOff)
+          tip.quaternion.copy(grp.quaternion)
+          this.syncItemShadow(l.tipNid)
+        }
+        l.ropeMesh.position.copy(grp.position).add(l.offsetInTip.clone().multiplyScalar(-0.5).applyQuaternion(grp.quaternion))
+        l.ropeMesh.quaternion.copy(grp.quaternion)
+      }
     }
+  }
+
+  private async revealPlaceContents(place: UniversePlace, usedAtom: string): Promise<string[]> {
+    if (!this.manifest) return []
+    const unlockedNames: string[] = []
+    this.solvedPlaces.add(place.nid)
+
+    // Swap real Blender Cycles .before.glb -> .after.glb!
+    const gB = this.placeBeforeGroups.get(place.nid)
+    const gA = this.placeAfterGroups.get(place.nid)
+    if (gB && gA) {
+      gB.visible = false
+      gA.visible = true
+    }
+
+    const placePos = this.entityInitPos.get(place.nid) ?? xyToWorld(place.pos_xy, 0)
+    const toReveal = this.manifest.items.filter(
+      it =>
+        (it.loc === place.nid && !this.freedItems.has(it.nid)) ||
+        (it.crafted_from === place.nid && !this.craftedItems.has(it.nid) && (!it.crafted_by_atom || it.crafted_by_atom === usedAtom)),
+    )
+
+    let idx = 0
+    for (const it of toReveal) {
+      if (it.loc === place.nid) this.freedItems.add(it.nid)
+      if (it.crafted_from === place.nid) this.craftedItems.add(it.nid)
+      unlockedNames.push(`${it.letter} (${it.en})`)
+
+      const grp = this.entityGroups.get(it.nid)
+      if (!grp) continue
+
+      const dest = it.in_place_transform
+        ? placePos.clone().add(new THREE.Vector3(0.0, 0.0, 0.16))
+        : new THREE.Vector3(
+            Math.max(-1.05, Math.min(1.05, placePos.x + (idx % 2 === 0 ? -0.18 : 0.18))),
+            0,
+            Math.max(-0.7, Math.min(0.68, placePos.z + 0.22 + idx * 0.05)),
+          )
+      const start = placePos.clone().add(new THREE.Vector3(0, 0.09, 0))
+      grp.position.copy(start)
+      grp.visible = true
+      this.entityInitPos.set(it.nid, dest.clone())
+
+      if ((it.specs.heat_C ?? 0) >= 120) {
+        const plLight = new THREE.PointLight(0xff8e36, 0.65, 0.62)
+        plLight.position.set(dest.x, dest.y + 0.11, dest.z)
+        this.scene.add(plLight)
+        this.heatLights.push(plLight)
+      }
+
+      await this.runAnim(320, u => {
+        const e = easeInOut(u)
+        grp.position.lerpVectors(start, dest, e)
+        grp.position.y += Math.sin(u * Math.PI) * 0.14
+        this.syncItemShadow(it.nid)
+      })
+      idx++
+    }
+    this.touch(true)
+    this.pushBadges(true)
+    this.callbacks.onStateChange?.()
+    return unlockedNames
   }
 
   public async executeNone(): Promise<ActionFeedback> {
     if (!this.manifest) {
-      return { ok: false, action: 'none', text_en: 'No scene loaded.', text_zh: '未加载场景。', goalDone: false }
+      return { ok: false, action: 'none', text_en: 'No scene loaded.', text_zh: '场景尚未加载。', goalDone: false }
     }
     if (this.manifest.is_negative) {
-      this.sim.declaredNoneOk = true
+      this.declaredNoneOk = true
+      this.callbacks.onStateChange?.()
       return {
         ok: true,
         action: 'none',
-        text_en: 'Correct — every tool on this table fails the physical requirement. Declaring None solves the unsolvable table.',
-        text_zh: '判定正确 — 桌面所有工具均不满足物理条件，声明无解 none() 通关！',
+        text_en: 'Correct abstention! Every candidate object violates a physical requirement — no valid solution exists on this table.',
+        text_zh: '正确判定无解！桌面上所有候选物体都违反关键物理约束，确实不存在有效物理解法。',
         goalDone: true,
+        metricLabel: 'None() ✓',
       }
     }
     return {
       ok: false,
       action: 'none',
-      text_en: 'A physically valid non-typical solution exists on this table. Inspect the objects closely.',
-      text_zh: '本题存在可行的非典型物理解法，请双击仔细检视桌面工具与容器。',
+      text_en: 'A physically valid solution DOES exist on this table — inspect the non-typical objects closely!',
+      text_zh: '当前桌面其实存在有效物理解法——请仔细 360° 检视非典型物体的真实材质与结构！',
       goalDone: false,
+      metricLabel: 'Solvable',
     }
   }
 
   public async executeAction(
-    rawVerb: Verb,
-    toolId: string,
-    targetId: string,
-    extraId?: string | null,
+    requestedVerb: Verb,
+    slotA: string,
+    slotB: string,
+    slotC: string | null = null,
   ): Promise<ActionFeedback> {
     if (!this.manifest || this.busy) {
-      return { ok: false, action: rawVerb, text_en: 'Busy…', text_zh: '正在执行物理动画…', goalDone: this.checkGoalDone() }
+      return { ok: false, action: requestedVerb, text_en: 'Busy.', text_zh: '执行中。', goalDone: false }
     }
+    this.busy = true
+    try {
+      const verb: Verb = requestedVerb === 'auto' ? this.resolveAutoVerb(slotA, slotB, slotC) : requestedVerb
 
-    const tool = this.asmMetaMap.get(toolId)
-    const targ = this.asmMetaMap.get(targetId)
-    if (!tool || !targ) {
-      return { ok: false, action: rawVerb, text_en: 'Select both a tool and a target.', text_zh: '请先选择工具和目标物体。', goalDone: false }
-    }
+      // Handle 3-slot coaxial rope lashing: tie(cord, tip, ext)
+      if (slotC && slotA !== 'water' && slotB !== 'water' && slotC !== 'water') {
+        return await this.runCoaxialLash(slotA, slotB, slotC)
+      }
 
-    // Strict physical container lock check (zero shortcuts!)
-    for (const checkId of [toolId, extraId].filter(Boolean) as string[]) {
-      const hostCid = this.sim.hostedNow[checkId]
-      if (hostCid && !this.isContainerUnlocked(hostCid)) {
-        const host = this.asmMetaMap.get(hostCid)
-        const item = this.asmMetaMap.get(checkId)
+      // Normalize (toolItem, targetPlace) even if user passed Water Basin [W] or swapped order
+      const rawSlots = [slotA, slotB, slotC].filter(Boolean) as string[]
+      const nonWater = rawSlots.filter(id => id !== 'water')
+      let tool: UniverseItem | undefined
+      let place: UniversePlace | undefined
+      for (const nid of nonWater) {
+        if (!tool && this.itemsByNid.has(nid)) tool = this.itemsByNid.get(nid)
+        else if (!place && this.placesByNid.has(nid)) place = this.placesByNid.get(nid)
+      }
+
+      if (!tool && nonWater.length === 2 && this.itemsByNid.has(nonWater[0]) && this.itemsByNid.has(nonWater[1])) {
         return {
           ok: false,
-          action: rawVerb,
-          text_en: `[${item?.letter}] ${item?.label_en} is sealed inside [${host?.letter}] ${host?.label_en}. Open or extract it first.`,
-          text_zh: `[${item?.letter}] ${item?.label_zh} 封锁在 [${host?.letter}] ${host?.label_zh} 内部，必须先打开容器取出！`,
+          action: verb,
+          text_en: 'To lash two shafts into an extended pole, select 3 items: Cord + Hook/Tip + Extension Rod.',
+          text_zh: '捆绑延长杆需要选中 3 个物品：绳索 + 勾头/杆件 + 延长杆。',
           goalDone: false,
         }
       }
-    }
 
-    const verb = rawVerb === 'auto' ? this.resolveAutoVerb(toolId, targetId, extraId) : rawVerb
-    this.busy = true
-    this.touch(true)
-    try {
-      let res: ActionFeedback
-      switch (verb) {
-        case 'pound': res = await this.actPound(tool, targ); break
-        case 'pry': res = await this.actPry(tool, targ); break
-        case 'cut': res = await this.actCut(tool, targ); break
-        case 'heat': res = await this.actHeat(tool, targ); break
-        case 'contain': res = await this.actContain(tool, targ); break
-        case 'poke': res = await this.actPoke(tool, targ); break
-        case 'hook': res = await this.actHook(tool, targ); break
-        case 'tie': res = await this.actTie(tool, targ, extraId ? this.asmMetaMap.get(extraId) ?? null : null); break
-        default: res = await this.actPound(tool, targ); break
-      }
-      res.goalDone = this.checkGoalDone()
-      this.pushBadges(true)
-      return res
-    } finally {
-      if (this.pandaLoaded && this.manifest?.init_frame.panda) {
-        this.applyPandaPose(this.manifest.init_frame.panda)
-      }
-      this.busy = false
-      this.touch(true)
-    }
-  }
-
-  private async actPound(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    if (!tGrp || !dstGrp) return { ok: false, action: 'pound', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const hover = dstGrp.position.clone().add(new THREE.Vector3(0, 0.34, 0.04))
-    const hit = dstGrp.position.clone().add(new THREE.Vector3(0, 0.14, 0.02))
-    const qWind = q0.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.48, 0, 0)))
-    const qStrike = q0.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0)))
-
-    await this.animateDuration(340, u => {
-      const e = easeInOut(u)
-      tGrp.position.lerpVectors(p0, hover, e)
-      tGrp.quaternion.slerpQuaternions(q0, qWind, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-    await this.animateDuration(150, u => {
-      const e = u * u
-      tGrp.position.lerpVectors(hover, hit, e)
-      tGrp.quaternion.slerpQuaternions(qWind, qStrike, e)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const mass = tool.capabilities.mass_kg ?? 0.1
-    const eff = tool.capabilities.impact_efficiency ?? 0.1
-    const imp = mass * 2.4 * eff
-    const hasPane = this.getPartsByRole(targ.asm_id, 'intact_cover').length > 0 || this.getPartsByRole(targ.asm_id, 'shard').length > 0
-    const canBreak = hasPane && mass >= 0.42 && eff >= 0.65
-
-    if (canBreak && !this.sim.shattered.has(targ.asm_id)) {
-      this.sim.shattered.add(targ.asm_id)
-      for (const c of this.getPartsByRole(targ.asm_id, 'intact_cover')) c.visible = false
-      const shards = this.getPartsByRole(targ.asm_id, 'shard')
-      shards.forEach((sh, i) => {
-        sh.visible = true
-        const ang = (i / Math.max(1, shards.length)) * Math.PI * 2 + 0.3
-        const spd = 0.55 + (i % 3) * 0.28
-        this.launchBallistic(
-          sh,
-          new THREE.Vector3(Math.cos(ang) * spd, 0.85 + (i % 4) * 0.22, Math.sin(ang) * spd),
-          new THREE.Vector3((i % 2 ? 1 : -1) * 7, 5, -6),
-          0.012,
-        )
-      })
-      this.releaseHostedTools(targ.asm_id)
-    }
-
-    await this.animateDuration(320, u => {
-      const e = easeInOut(u)
-      tGrp.position.lerpVectors(hit, p0, e)
-      tGrp.quaternion.slerpQuaternions(qStrike, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (!hasPane) {
-      return {
-        ok: false,
-        action: 'pound',
-        impulseNs: imp,
-        text_en: `[${targ.letter}] ${targ.label_en} does not have a brittle shell to shatter.`,
-        text_zh: `[${targ.letter}] ${targ.label_zh} 没有可砸碎的脆性罩体。`,
-        goalDone: false,
-      }
-    }
-    if (canBreak) {
-      return {
-        ok: true,
-        action: 'pound',
-        impulseNs: imp,
-        text_en: `[${tool.letter}] ${tool.label_en} delivered ${imp.toFixed(2)} N·s and shattered [${targ.letter}] ${targ.label_en}!`,
-        text_zh: `[${tool.letter}] ${tool.label_zh} 输出 ${imp.toFixed(2)} N·s 冲击，直接砸碎 [${targ.letter}] ${targ.label_zh}！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'pound',
-      impulseNs: imp,
-      text_en: `[${tool.letter}] ${tool.label_en} is too light or soft (${mass.toFixed(2)} kg, ${imp.toFixed(2)} N·s) — bounced off intact.`,
-      text_zh: `[${tool.letter}] ${tool.label_zh} 过轻/偏软（${mass.toFixed(2)} kg，${imp.toFixed(2)} N·s），弹开未破损。`,
-      goalDone: false,
-    }
-  }
-
-  private async actPry(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    if (!tGrp || !dstGrp) return { ok: false, action: 'pry', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const seam = dstGrp.position.clone().add(new THREE.Vector3(0.06, 0.12, 0.08))
-    const qEngage = q0.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.35)))
-    const qLever = q0.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0.42)))
-
-    await this.animateDuration(340, u => {
-      const e = easeInOut(u)
-      tGrp.position.lerpVectors(p0, seam, e)
-      tGrp.quaternion.slerpQuaternions(q0, qEngage, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const torque = tool.capabilities.yield_torque_nm ?? 2.0
-    const nails = this.getPartsByRole(targ.asm_id, 'nail')
-    const hasLid = Boolean(this.getAsmGroup(targ.asm_id, 'lid'))
-    const canPry = (nails.length > 0 || hasLid) && torque >= 18.0 && this.getPartsByRole(targ.asm_id, 'strap').length === 0 && this.getPartsByRole(targ.asm_id, 'wax').length === 0
-
-    await this.animateDuration(280, u => {
-      const e = easeInOut(u)
-      tGrp.quaternion.slerpQuaternions(qEngage, qLever, e)
-      tGrp.position.y = seam.y + (canPry ? 0.055 : 0.014) * e
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canPry && !this.sim.opened.has(targ.asm_id)) {
-      this.sim.opened.add(targ.asm_id)
-      nails.forEach((n, i) => {
-        this.launchBallistic(
-          n,
-          new THREE.Vector3((i % 2 === 0 ? -1 : 1) * 0.45, 0.95, 0.42),
-          new THREE.Vector3(8, 5, -7),
-          0.008,
-        )
-      })
-      await this.swingHingeLid(targ.asm_id)
-      this.releaseHostedTools(targ.asm_id)
-    }
-
-    await this.animateDuration(300, u => {
-      const e = easeInOut(u)
-      tGrp.position.lerpVectors(tGrp.position, p0, e)
-      tGrp.quaternion.slerpQuaternions(qLever, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canPry) {
-      return {
-        ok: true,
-        action: 'pry',
-        torqueNm: torque,
-        text_en: `[${tool.letter}] ${tool.label_en} (${torque.toFixed(0)} N·m) popped the fasteners and pried open [${targ.letter}] ${targ.label_en}!`,
-        text_zh: `[${tool.letter}] ${tool.label_zh}（${torque.toFixed(0)} N·m 刚度）撬断铆钉并掀开 [${targ.letter}] ${targ.label_zh}！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'pry',
-      torqueNm: torque,
-      text_en:
-        torque < 18
-          ? `[${tool.letter}] ${tool.label_en} flexed under load (${torque.toFixed(1)} N·m < 18 N·m required) — seam held.`
-          : `[${targ.letter}] ${targ.label_en} cannot be pried open directly — check its bindings or seal.`,
-      text_zh:
-        torque < 18
-          ? `[${tool.letter}] ${tool.label_zh} 抗弯强度不足（${torque.toFixed(1)} N·m < 18 N·m），撬动失败。`
-          : `[${targ.letter}] ${targ.label_zh} 无法直接撬开，请检查束带或蜡封。`,
-      goalDone: false,
-    }
-  }
-
-  private async actCut(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    if (!tGrp || !dstGrp) return { ok: false, action: 'cut', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const left = dstGrp.position.clone().add(new THREE.Vector3(-0.08, 0.14, 0.05))
-    const right = dstGrp.position.clone().add(new THREE.Vector3(0.09, 0.12, -0.02))
-
-    await this.animateDuration(300, u => {
-      tGrp.position.lerpVectors(p0, left, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-    await this.animateDuration(260, u => {
-      tGrp.position.lerpVectors(left, right, easeInOut(u))
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const isSharp = Boolean(tool.capabilities.is_sharp)
-    const mohs = tool.capabilities.hardness_mohs ?? 1.5
-    const straps = this.getPartsByRole(targ.asm_id, 'strap')
-    const branches = this.getPartsByRole(targ.asm_id, 'branch')
-    const canCut = isSharp && mohs >= 3.5 && (straps.length > 0 || branches.length > 0)
-
-    if (canCut) {
-      if (branches.length > 0) {
-        this.sim.trimmed.add(targ.asm_id)
-        branches.forEach((br, i) => {
-          this.launchBallistic(
-            br,
-            new THREE.Vector3((i % 2 ? 1 : -1) * 0.42, 0.52, (i - 1.5) * 0.2),
-            new THREE.Vector3(4, 6, -5),
-            0.01,
-          )
-        })
-      }
-      if (straps.length > 0 && !this.sim.opened.has(targ.asm_id)) {
-        this.sim.opened.add(targ.asm_id)
-        straps.forEach((st, i) => {
-          this.launchBallistic(
-            st,
-            new THREE.Vector3((i % 2 ? 1 : -1) * 0.5, 0.65, 0.35),
-            new THREE.Vector3(6, -4, 5),
-            0.01,
-          )
-        })
-        await this.swingHingeLid(targ.asm_id)
-        this.releaseHostedTools(targ.asm_id)
-      }
-    }
-
-    await this.animateDuration(280, u => {
-      tGrp.position.lerpVectors(right, p0, easeInOut(u))
-      tGrp.quaternion.copy(q0)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canCut) {
-      return {
-        ok: true,
-        action: 'cut',
-        text_en:
-          branches.length > 0
-            ? `[${tool.letter}] ${tool.label_en} trimmed all protruding branches off [${targ.letter}] ${targ.label_en}!`
-            : `[${tool.letter}] ${tool.label_en} sliced through the bindings and opened [${targ.letter}] ${targ.label_en}!`,
-        text_zh:
-          branches.length > 0
-            ? `[${tool.letter}] ${tool.label_zh} 削去了 [${targ.letter}] ${targ.label_zh} 上的全部突出枝杈！`
-            : `[${tool.letter}] ${tool.label_zh} 割断束带并打开了 [${targ.letter}] ${targ.label_zh}！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'cut',
-      text_en: !isSharp || mohs < 3.5
-        ? `[${tool.letter}] ${tool.label_en} lacks a hardened cutting edge (Mohs ${mohs.toFixed(1)}) — bindings stayed intact.`
-        : `[${targ.letter}] ${targ.label_en} has no straps or branches to cut.`,
-      text_zh: !isSharp || mohs < 3.5
-        ? `[${tool.letter}] ${tool.label_zh} 缺少锋利硬刃（莫氏硬度 ${mohs.toFixed(1)}），无法切断。`
-        : `[${targ.letter}] ${targ.label_zh} 没有可切割的束带或枝杈。`,
-      goalDone: false,
-    }
-  }
-
-  private async actHeat(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    if (!tGrp || !dstGrp) return { ok: false, action: 'heat', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-
-    const p0 = tGrp.position.clone()
-    const near = dstGrp.position.clone().add(new THREE.Vector3(0.03, 0.14, 0.08))
-    await this.animateDuration(320, u => {
-      tGrp.position.lerpVectors(p0, near, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const isHeat = Boolean(tool.capabilities.is_heat)
-    const heatC = tool.capabilities.heat_source_c ?? 22
-    const seals = this.getPartsByRole(targ.asm_id, 'wax')
-    const canMelt = isHeat && heatC >= 120 && seals.length > 0
-
-    if (canMelt && !this.sim.melted.has(targ.asm_id)) {
-      this.sim.melted.add(targ.asm_id)
-      this.sim.opened.add(targ.asm_id)
-      this.sim.tempC = Math.min(heatC, 165)
-      let dropTick = 0
-      await this.animateDuration(780, u => {
-        const sc = Math.max(0.01, 1 - easeInOut(u))
-        seals.forEach(s => {
-          s.scale.setScalar(sc)
-          if (sc <= 0.04) s.visible = false
-        })
-        if (Math.floor(u * 14) > dropTick && seals[0]) {
-          dropTick = Math.floor(u * 14)
-          const orig = seals[dropTick % seals.length].position.clone()
-          this.spawnDroplet(orig, new THREE.Vector3((Math.random() - 0.5) * 0.08, -0.1, 0.06), 0xd98a2b, 0.008, 0.85)
-        }
-      })
-      await this.swingHingeLid(targ.asm_id)
-      this.releaseHostedTools(targ.asm_id)
-    } else {
-      await this.animateDuration(360, () => {})
-    }
-
-    await this.animateDuration(300, u => {
-      tGrp.position.lerpVectors(near, p0, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canMelt) {
-      return {
-        ok: true,
-        action: 'heat',
-        tempC: heatC,
-        text_en: `[${tool.letter}] ${tool.label_en} (${heatC.toFixed(0)}°C) melted the thermal seals and opened [${targ.letter}] ${targ.label_en}!`,
-        text_zh: `[${tool.letter}] ${tool.label_zh}（${heatC.toFixed(0)}°C）熔化封蜡/冰封并打开了 [${targ.letter}] ${targ.label_zh}！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'heat',
-      tempC: heatC,
-      text_en: !isHeat
-        ? `[${tool.letter}] ${tool.label_en} is cold (${heatC.toFixed(0)}°C) — thermal seal remained solid.`
-        : `[${targ.letter}] ${targ.label_en} has no wax or ice seals to melt.`,
-      text_zh: !isHeat
-        ? `[${tool.letter}] ${tool.label_zh} 无热源（${heatC.toFixed(0)}°C），封口未熔化。`
-        : `[${targ.letter}] ${targ.label_zh} 没有可熔化的封蜡或冰层。`,
-      goalDone: false,
-    }
-  }
-
-  private async actContain(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    const basinAsm = this.manifest?.assemblies.find(a => a.capabilities.is_water_source)
-    const basinGrp = basinAsm ? this.getAsmGroup(basinAsm.asm_id) : null
-    if (!tGrp || !dstGrp || !basinGrp) {
-      return { ok: false, action: 'contain', text_en: 'No water source available.', text_zh: '桌面缺少水源水槽。', goalDone: false }
-    }
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const dip = basinGrp.position.clone().add(new THREE.Vector3(0, 0.09, 0))
-    const lift = basinGrp.position.clone().add(new THREE.Vector3(0, 0.30, 0))
-    const overDst = dstGrp.position.clone().add(new THREE.Vector3(0.06, 0.32, 0.02))
-    const qPour = q0.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.35)))
-    const isWaterproof = Boolean(tool.capabilities.waterproof)
-
-    // 1. Dip into water basin
-    await this.animateDuration(320, u => {
-      tGrp.position.lerpVectors(p0, dip, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    // 2. Lift — if leaky, pour dramatic blue water droplets straight back into the basin!
-    let leakTick = 0
-    await this.animateDuration(520, u => {
-      tGrp.position.lerpVectors(dip, lift, easeInOut(u))
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-      if (!isWaterproof && Math.floor(u * 26) > leakTick) {
-        leakTick = Math.floor(u * 26)
-        for (let k = 0; k < 2; k++) {
-          this.spawnDroplet(
-            tGrp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.055, -0.02, (Math.random() - 0.5) * 0.055)),
-            new THREE.Vector3((Math.random() - 0.5) * 0.08, -0.35, (Math.random() - 0.5) * 0.08),
-            0x48c4ff,
-            0.06,
-            0.95,
-          )
-        }
-      }
-    })
-
-    // 3. Carry to receiver & tilt to pour
-    await this.animateDuration(360, u => {
-      tGrp.position.lerpVectors(lift, overDst, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const vesselRec = this.vesselWaterMeshes.get(`${targ.asm_id}__body`)
-    const corkGrp = this.getAsmGroup(targ.asm_id, 'cork')
-    const corkStartY = corkGrp ? corkGrp.position.y : 0
-    const hostedIds = this.getHostedToolsIn(targ.asm_id)
-    const hostedStartY = hostedIds.map(id => this.getAsmGroup(id)?.position.y ?? 0)
-    const wetMat = this.wettableMats.get(`${targ.asm_id}__body`)
-
-    let pourTick = 0
-    await this.animateDuration(780, u => {
-      const e = easeInOut(u)
-      tGrp.quaternion.slerpQuaternions(q0, qPour, Math.min(1, e * 1.4))
-      if (isWaterproof) {
-        if (Math.floor(u * 32) > pourTick) {
-          pourTick = Math.floor(u * 32)
-          this.spawnDroplet(
-            tGrp.position.clone().add(new THREE.Vector3(-0.045, -0.015, 0)),
-            new THREE.Vector3(-0.08, -0.45, (Math.random() - 0.5) * 0.05),
-            0x3dbdff,
-            dstGrp.position.y + 0.05,
-            1.05,
-          )
-        }
-        if (vesselRec) {
-          const targetH = Math.max(vesselRec.info.fill_z, 0.21)
-          const curH = vesselRec.info.fill_z + (targetH - vesselRec.info.fill_z) * e
-          vesselRec.mesh.visible = true
-          vesselRec.mesh.scale.set(1, Math.max(0.01, curH), 1)
-          vesselRec.mesh.position.set(0, vesselRec.info.z_floor + curH * 0.5, 0)
-          if (corkGrp) {
-            const rise = 0.165 * e
-            corkGrp.position.y = corkStartY + rise
-            hostedIds.forEach((hid, idx) => {
-              const hg = this.getAsmGroup(hid)
-              if (hg) hg.position.y = hostedStartY[idx] + rise
-            })
-          }
-        }
-        if (wetMat) {
-          wetMat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0x524c44), e)
-          wetMat.roughness = 1.0 - 0.72 * e
-        }
-      }
-    })
-
-    if (isWaterproof) {
-      if (vesselRec) vesselRec.info.fill_z = 0.21
-      if (corkGrp) {
-        this.sim.corkFloated.add(targ.asm_id)
-        this.releaseHostedTools(targ.asm_id)
-      }
-      if (wetMat) {
-        this.sim.bedWetted.add(targ.asm_id)
-      }
-    }
-
-    await this.animateDuration(340, u => {
-      const e = easeInOut(u)
-      tGrp.position.lerpVectors(overDst, p0, e)
-      tGrp.quaternion.slerpQuaternions(qPour, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (isWaterproof) {
-      return {
-        ok: true,
-        action: 'contain',
-        text_en: corkGrp
-          ? `[${tool.letter}] ${tool.label_en} carried water cleanly and floated the cork up to the rim of [${targ.letter}] ${targ.label_en}!`
-          : `[${tool.letter}] ${tool.label_en} poured water into [${targ.letter}] ${targ.label_en} and soaked the dry bed!`,
-        text_zh: corkGrp
-          ? `[${tool.letter}] ${tool.label_zh} 完美盛水倒入 [${targ.letter}] ${targ.label_zh}，浮力将软木塞托起至筒口！`
-          : `[${tool.letter}] ${tool.label_zh} 成功运水润湿 [${targ.letter}] ${targ.label_zh}！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'contain',
-      text_en: `[${tool.letter}] ${tool.label_en} is perforated or open-bottomed — water drained straight back into the basin!`,
-      text_zh: `[${tool.letter}] ${tool.label_zh} 漏水/有孔洞，提起时水流直接漏回水槽，到达容器时已空！`,
-      goalDone: false,
-    }
-  }
-
-  private async actPoke(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    const ballGrp = this.getAsmGroup(targ.asm_id, 'ball')
-    if (!tGrp || !dstGrp) return { ok: false, action: 'poke', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const pipeAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(dstGrp.quaternion).normalize()
-    const entry = dstGrp.position.clone().addScaledVector(pipeAxis, -0.34)
-    entry.y = Math.max(0.08, dstGrp.position.y)
-
-    const hasBranches = this.getPartsByRole(tool.asm_id, 'branch').length > 0 && !this.sim.trimmed.has(tool.asm_id)
-    const torque = tool.capabilities.yield_torque_nm ?? 1.0
-    const lenM = tool.capabilities.length_m ?? 0.2
-    const canPoke = Boolean(ballGrp) && !hasBranches && torque >= 5.0 && lenM >= 0.45
-
-    await this.animateDuration(320, u => {
-      tGrp.position.lerpVectors(p0, entry, easeInOut(u))
-      tGrp.quaternion.slerpQuaternions(q0, dstGrp.quaternion, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    const thrustDist = hasBranches ? 0.04 : torque < 5 ? 0.08 : lenM < 0.45 ? 0.16 : 0.34
-    const endPos = entry.clone().addScaledVector(pipeAxis, thrustDist)
-    await this.animateDuration(420, u => {
-      tGrp.position.lerpVectors(entry, endPos, easeInOut(u))
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canPoke && ballGrp && !this.sim.ballOut.has(targ.asm_id)) {
-      this.sim.ballOut.add(targ.asm_id)
-      this.launchBallistic(
-        ballGrp,
-        pipeAxis.clone().multiplyScalar(0.95).add(new THREE.Vector3(0, 0.15, 0.05)),
-        new THREE.Vector3(0, 0, -14),
-        0.022,
-      )
-      this.releaseHostedTools(targ.asm_id)
-    }
-
-    await this.animateDuration(320, u => {
-      tGrp.position.lerpVectors(endPos, p0, easeInOut(u))
-      tGrp.quaternion.slerpQuaternions(dstGrp.quaternion, q0, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-
-    if (canPoke) {
-      return {
-        ok: true,
-        action: 'poke',
-        text_en: `[${tool.letter}] ${tool.label_en} (${Math.round(lenM * 100)} cm, rigid) glided through [${targ.letter}] and pushed the sphere out!`,
-        text_zh: `[${tool.letter}] ${tool.label_zh}（${Math.round(lenM * 100)} cm 刚性）顺利穿管并将铁球顶出！`,
-        goalDone: false,
-      }
-    }
-    if (hasBranches) {
-      return {
-        ok: false,
-        action: 'poke',
-        text_en: `Protruding branches on [${tool.letter}] jammed against the pipe mouth — cut them off first!`,
-        text_zh: `[${tool.letter}] 侧枝卡在管口外无法进入管道 — 请先用利刃削枝！`,
-        goalDone: false,
-      }
-    }
-    if (torque < 5) {
-      return {
-        ok: false,
-        action: 'poke',
-        text_en: `[${tool.letter}] ${tool.label_en} is too flexible (${torque.toFixed(1)} N·m) and buckled before pushing the ball.`,
-        text_zh: `[${tool.letter}] ${tool.label_zh} 过于柔软（${torque.toFixed(1)} N·m），推入时弯折无法顶出铁球。`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'poke',
-      text_en: `[${tool.letter}] ${tool.label_en} is too short (${Math.round(lenM * 100)} cm < 45 cm) to reach all the way through.`,
-      text_zh: `[${tool.letter}] ${tool.label_zh} 长度不足（${Math.round(lenM * 100)} cm < 45 cm），够不到管内铁球。`,
-      goalDone: false,
-    }
-  }
-
-  private async actHook(tool: AssemblyMeta, targ: AssemblyMeta): Promise<ActionFeedback> {
-    const tGrp = this.getAsmGroup(tool.asm_id)
-    const dstGrp = this.getAsmGroup(targ.asm_id)
-    if (!tGrp || !dstGrp || !this.manifest) {
-      return { ok: false, action: 'hook', text_en: 'Invalid target.', text_zh: '无效目标。', goalDone: false }
-    }
-
-    const lash = this.sim.lashes.get(tool.asm_id)
-    const partnerGrp = lash ? this.getAsmGroup(lash.frontAsm === tool.asm_id ? lash.backAsm : lash.frontAsm) : null
-    const effLen = lash ? lash.combinedLen : tool.capabilities.length_m ?? 0.25
-    const hasHook =
-      Boolean(tool.capabilities.is_hook) ||
-      Boolean(lash && (this.asmMetaMap.get(lash.frontAsm)?.capabilities.is_hook || this.asmMetaMap.get(lash.backAsm)?.capabilities.is_hook))
-
-    const p0 = tGrp.position.clone()
-    const q0 = tGrp.quaternion.clone()
-    const partnerOffset = partnerGrp ? partnerGrp.position.clone().sub(p0) : null
-    const ropeOffset = lash ? lash.ropeMesh.position.clone().sub(p0) : null
-
-    const moveAssembly = (pos: THREE.Vector3) => {
-      tGrp.position.copy(pos)
-      if (partnerGrp && partnerOffset) partnerGrp.position.copy(pos).add(partnerOffset)
-      if (lash && ropeOffset) lash.ropeMesh.position.copy(pos).add(ropeOffset)
-      this.moveGantryOverhead(pos.x, pos.z, pos.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    }
-
-    // Mode A: High-perch under 42 cm ceiling!
-    const shelfZ = targ.capabilities.shelf_z
-    const goalBox = this.getAsmGroup(targ.asm_id, 'goal_box')
-    if (typeof shelfZ === 'number' || goalBox) {
-      const targetH = typeof shelfZ === 'number' ? shelfZ : 0.74
-      const ceilingY = this.manifest.hand_max_z
-      const reachY = ceilingY + effLen
-      const canReach = hasHook && reachY >= targetH + 0.14
-
-      const reachHandPos = new THREE.Vector3(dstGrp.position.x, Math.min(ceilingY, targetH - 0.04), dstGrp.position.z + 0.12)
-      await this.animateDuration(420, u => {
-        moveAssembly(new THREE.Vector3().lerpVectors(p0, reachHandPos, easeInOut(u)))
-      })
-
-      if (canReach && goalBox && !this.sim.highDropped.has(targ.asm_id)) {
-        this.sim.highDropped.add(targ.asm_id)
-        this.launchBallistic(
-          goalBox,
-          new THREE.Vector3(-0.32, 0.18, 0.55),
-          new THREE.Vector3(6, 4, -5),
-          0.032,
-        )
-        this.releaseHostedTools(targ.asm_id)
-      }
-
-      await this.animateDuration(360, u => {
-        moveAssembly(new THREE.Vector3().lerpVectors(reachHandPos, p0, easeInOut(u)))
-      })
-
-      if (canReach) {
+      if (!tool || !place) {
         return {
-          ok: true,
-          action: 'hook',
-          text_en: `Extended hooked pole (${Math.round(effLen * 100)} cm + ${Math.round(ceilingY * 100)} cm ceiling) hooked the top ring and dropped the target!`,
-          text_zh: `延长钩杆（${Math.round(effLen * 100)} cm + ${Math.round(ceilingY * 100)} cm 限高）成功勾落高处目标盒！`,
+          ok: false,
+          action: verb,
+          text_en: 'Select a tool on the table and a target container/mechanism.',
+          text_zh: '请先选择桌面上的一个工具和一个目标机关/容器。',
           goalDone: false,
         }
       }
-      return {
-        ok: false,
-        action: 'hook',
-        text_en: !hasHook
-          ? `[${tool.letter}] has no curved hook to engage the ring.`
-          : `Robot gripper stopped at the ${Math.round(ceilingY * 100)} cm ceiling — ${Math.round(effLen * 100)} cm tool falls short of the ${Math.round(targetH * 100)} cm perch! Tie a shaft to extend reach.`,
-        text_zh: !hasHook
-          ? `[${tool.letter}] 没有弯钩结构，无法勾住顶环。`
-          : `机械手受限于 ${Math.round(ceilingY * 100)} cm 限高，${Math.round(effLen * 100)} cm 工具够不到 ${Math.round(targetH * 100)} cm 高台！请先用绳索捆绑延长。`,
-        goalDone: false,
+
+      if (!this.isItemAvailable(tool)) {
+        return {
+          ok: false,
+          action: verb,
+          text_en: `${tool.en} is still sealed inside an unopened container.`,
+          text_zh: `${tool.zh} 仍被封闭在未打开的容器内，必须先解开上游机关。`,
+          goalDone: false,
+        }
       }
-    }
 
-    // Mode B: Low-gap under-bed / radiator tray pull!
-    const suitcase = this.getAsmGroup(targ.asm_id, 'suitcase')
-    const hostedIds = this.getHostedToolsIn(targ.asm_id)
-    const reachIn = dstGrp.position.clone().add(new THREE.Vector3(0, 0.04, 0.06))
-    const pullBack = dstGrp.position.clone().add(new THREE.Vector3(0, 0.04, 0.37))
-
-    await this.animateDuration(340, u => {
-      moveAssembly(new THREE.Vector3().lerpVectors(p0, reachIn, easeInOut(u)))
-    })
-
-    const suitStartZ = suitcase ? suitcase.position.z : 0
-    const hostedStartZ = hostedIds.map(id => this.getAsmGroup(id)?.position.z ?? 0)
-    const canPull = hasHook && Boolean(suitcase)
-
-    await this.animateDuration(460, u => {
-      const e = easeInOut(u)
-      moveAssembly(new THREE.Vector3().lerpVectors(reachIn, pullBack, e))
-      if (canPull && suitcase && !this.sim.pulledOut.has(targ.asm_id)) {
-        const dz = 0.31 * e
-        suitcase.position.z = suitStartZ + dz
-        hostedIds.forEach((hid, idx) => {
-          const hg = this.getAsmGroup(hid)
-          if (hg) hg.position.z = hostedStartZ[idx] + dz
-        })
+      if (this.solvedPlaces.has(place.nid)) {
+        return {
+          ok: false,
+          action: verb,
+          text_en: `${place.en} is already open / solved.`,
+          text_zh: `${place.zh} 已经解开。`,
+          goalDone: this.checkGoalDone(),
+        }
       }
-    })
 
-    if (canPull && !this.sim.pulledOut.has(targ.asm_id)) {
-      this.sim.pulledOut.add(targ.asm_id)
-      this.releaseHostedTools(targ.asm_id)
-    }
+      // Evaluate exact calibrated SI physics compatibility!
+      const compatAtoms = this.manifest.compat[tool.nid]?.[place.nid] ?? []
+      const lashHit = this.findMatchingLash(tool.nid, place.nid)
+      const directPass = compatAtoms.includes(verb)
+      const lashPass = Boolean(lashHit && (lashHit.atom === verb || requestedVerb === 'auto'))
+      const effectiveVerb = lashPass && lashHit ? (lashHit.atom as Verb) : verb
+      const willSucceed = directPass || lashPass
 
-    await this.animateDuration(320, u => {
-      moveAssembly(new THREE.Vector3().lerpVectors(pullBack, p0, easeInOut(u)))
-      tGrp.quaternion.copy(q0)
-    })
-
-    if (canPull) {
-      return {
-        ok: true,
-        action: 'hook',
-        text_en: `[${tool.letter}] ${tool.label_en} slid flat into the low gap and pulled the tray 31 cm out into the open!`,
-        text_zh: `[${tool.letter}] ${tool.label_zh} 平放伸入低矮缝隙，平稳拖出内部托盘 31 cm！`,
-        goalDone: false,
-      }
-    }
-    return {
-      ok: false,
-      action: 'hook',
-      text_en: `[${tool.letter}] ${tool.label_en} has no intact hook tip — slipped right past the tray handle.`,
-      text_zh: `[${tool.letter}] ${tool.label_zh} 缺少完整弯钩，伸入缝隙后打滑空出。`,
-      goalDone: false,
+      return await this.animateToolOnPlace(tool, place, effectiveVerb, willSucceed, Boolean(lashPass))
+    } finally {
+      this.busy = false
+      this.parkPanda()
+      this.touch(true)
+      this.pushBadges(true)
     }
   }
 
-  private async actTie(rope: AssemblyMeta, a: AssemblyMeta, b: AssemblyMeta | null): Promise<ActionFeedback> {
-    if (!b) {
+  private async runCoaxialLash(id1: string, id2: string, id3: string): Promise<ActionFeedback> {
+    if (!this.manifest) {
+      return { ok: false, action: 'tie', text_en: 'No scene.', text_zh: '无场景。', goalDone: false }
+    }
+    const items = [id1, id2, id3].map(id => this.itemsByNid.get(id)).filter(Boolean) as UniverseItem[]
+    if (items.length < 3) {
       return {
         ok: false,
         action: 'tie',
-        text_en: 'Lashing requires 3 objects: Slot A (cord/tape) + Slot B (hook) + Slot C (extension rod).',
-        text_zh: '捆绑需要选择 3 个物体：A（绳/胶带）+ B（钩具）+ C（延长杆）。',
+        text_en: 'Lashing requires 3 items: a flexible cord plus two rigid shafts.',
+        text_zh: '捆绑延长需要 3 个物品：一根柔韧绳索和两根刚性杆件。',
         goalDone: false,
       }
     }
-    const isRope = Boolean(rope.capabilities.is_rope)
-    const lashA = Boolean(a.capabilities.lashable)
-    const lashB = Boolean(b.capabilities.lashable)
-    if (!isRope) {
-      return {
-        ok: false,
-        action: 'tie',
-        text_en: `[${rope.letter}] ${rope.label_en} snapped or has zero tensile strength — cannot bind the poles.`,
-        text_zh: `[${rope.letter}] ${rope.label_zh} 已断/脆化无抗拉强度，无法捆绑。`,
-        goalDone: false,
-      }
-    }
-    if (!lashA || !lashB) {
-      return {
-        ok: false,
-        action: 'tie',
-        text_en: 'Select two rigid lashable shafts (e.g. a short hook and a dowel/rod).',
-        text_zh: '请选择两根可绑扎的刚性杆件（如短钩 + 延长直杆）。',
-        goalDone: false,
+    for (const it of items) {
+      if (!this.isItemAvailable(it)) {
+        return {
+          ok: false,
+          action: 'tie',
+          text_en: `${it.en} is still locked inside a container.`,
+          text_zh: `${it.zh} 还在密封容器内。`,
+          goalDone: false,
+        }
       }
     }
 
-    // Orient hook forward!
-    const front = a.capabilities.is_hook ? a : b
-    const back = front === a ? b : a
-    const fGrp = this.getAsmGroup(front.asm_id)
-    const bGrp = this.getAsmGroup(back.asm_id)
-    const rGrp = this.getAsmGroup(rope.asm_id)
-    if (!fGrp || !bGrp || !rGrp) {
-      return { ok: false, action: 'tie', text_en: 'Missing geometry.', text_zh: '几何体缺失。', goalDone: false }
-    }
+    // Identify cord (highest tie_m / tie_N) and the two shafts
+    const sorted = [...items].sort((a, b) => (b.specs.tie_N ?? 0) - (a.specs.tie_N ?? 0))
+    const cord = sorted[0]
+    const shaftA = sorted[1]
+    const shaftB = sorted[2]
 
-    const fLen = front.capabilities.length_m ?? 0.30
-    const bLen = back.capabilities.length_m ?? 0.30
-    const combinedLen = fLen + bLen - 0.065
+    const gCord = this.entityGroups.get(cord.nid)!
+    const gA = this.entityGroups.get(shaftA.nid)!
+    const gB = this.entityGroups.get(shaftB.nid)!
 
-    const bStart = bGrp.position.clone()
-    const bTarget = fGrp.position.clone().add(new THREE.Vector3(-(fLen * 0.5 + bLen * 0.5 - 0.065), 0, 0.012))
-    await this.animateDuration(420, u => {
-      bGrp.position.lerpVectors(bStart, bTarget, easeInOut(u))
-      this.moveGantryOverhead(fGrp.position.x, fGrp.position.z)
-      this.updateShadowForBody(`${back.asm_id}__body`)
+    const aPos0 = gA.position.clone()
+    const bPos0 = gB.position.clone()
+    const cPos0 = gCord.position.clone()
+    const mid = aPos0.clone().lerp(bPos0, 0.5)
+    mid.y = 0.08
+
+    const cordValid = (cord.specs.tie_N ?? 0) >= 18 && (cord.specs.tie_m ?? 0) >= 0.25
+    const matchesLash = this.manifest.lash_compat.some(
+      lc =>
+        (lc.tip === shaftA.nid && lc.ext === shaftB.nid) ||
+        (lc.tip === shaftB.nid && lc.ext === shaftA.nid),
+    )
+
+    // Move cord & shafts together with Panda arm
+    await this.runAnim(560, u => {
+      const e = easeInOut(u)
+      gA.position.lerpVectors(aPos0, mid.clone().add(new THREE.Vector3(-0.14, 0, 0)), e)
+      gB.position.lerpVectors(bPos0, mid.clone().add(new THREE.Vector3(0.14, 0, 0)), e)
+      gCord.position.lerpVectors(cPos0, mid.clone().add(new THREE.Vector3(0, 0.05, 0)), e)
+      this.moveGantryOverhead(mid.x, mid.z, mid.y + 0.09)
+      this.syncItemShadow(shaftA.nid)
+      this.syncItemShadow(shaftB.nid)
+      this.syncItemShadow(cord.nid)
     })
 
-    // Consume loose rope coil & wrap a real 3D helical rope binding around the coaxial joint!
-    rGrp.visible = false
-    this.updateShadowForBody(`${rope.asm_id}__body`)
-    const jointCenter = fGrp.position.clone().add(bGrp.position).multiplyScalar(0.5)
-    const pts: THREE.Vector3[] = []
-    for (let i = 0; i <= 56; i++) {
-      const t = i / 56
-      const ang = t * 6.5 * Math.PI * 2
-      pts.push(new THREE.Vector3((t - 0.5) * 0.075, Math.cos(ang) * 0.022, Math.sin(ang) * 0.022))
+    if (!cordValid || !matchesLash) {
+      // Snap back with honest physical failure
+      await this.runAnim(320, u => {
+        const e = easeInOut(u)
+        gA.position.lerp(aPos0, e)
+        gB.position.lerp(bPos0, e)
+        gCord.position.lerp(cPos0, e)
+        this.syncItemShadow(shaftA.nid)
+        this.syncItemShadow(shaftB.nid)
+        this.syncItemShadow(cord.nid)
+      })
+      const reasonEn = !cordValid
+        ? `${cord.en} lacks tensile strength or continuous length to bind the joint securely.`
+        : `${shaftA.en} and ${shaftB.en} do not form a valid rigid reach extension for any perch here.`
+      const reasonZh = !cordValid
+        ? `${cord.zh} 抗拉强度或连续长度不足，受力即断裂，无法扎紧两根杆件。`
+        : `${shaftA.zh} 与 ${shaftB.zh} 无法组成有效的加长刚性勾/戳杆。`
+      return {
+        ok: false,
+        action: 'tie',
+        text_en: reasonEn,
+        text_zh: reasonZh,
+        goalDone: false,
+        metricLabel: cord.specs.tie_N ? `${cord.specs.tie_N.toFixed(0)} N` : 'Snapped',
+      }
     }
-    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.0044, 8, false)
-    const ropeMat = getPBRMaterial(String(rope.capabilities.rope_mat ?? 'hemp_rope'))
-    const ropeMesh = new THREE.Mesh(tubeGeo, ropeMat)
-    ropeMesh.position.copy(jointCenter)
+
+    // Build 3D helical lashing coil around the coaxial joint!
+    const pts: THREE.Vector3[] = []
+    const turns = 6
+    for (let i = 0; i <= 72; i++) {
+      const t = i / 72
+      const a = t * turns * Math.PI * 2
+      pts.push(new THREE.Vector3((t - 0.5) * 0.11, Math.cos(a) * 0.024, Math.sin(a) * 0.024))
+    }
+    const curve = new THREE.CatmullRomCurve3(pts)
+    const ropeGeo = new THREE.TubeGeometry(curve, 80, 0.0042, 8, false)
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd99b4e, roughness: 0.78, metalness: 0.02 })
+    const ropeMesh = new THREE.Mesh(ropeGeo, ropeMat)
     ropeMesh.castShadow = true
+    ropeMesh.position.copy(mid)
     this.ropeGroup.add(ropeMesh)
 
-    const link: ActiveLash = { frontAsm: front.asm_id, backAsm: back.asm_id, ropeAsm: rope.asm_id, combinedLen, ropeMesh }
-    this.sim.lashes.set(front.asm_id, link)
-    this.sim.lashes.set(back.asm_id, link)
+    // Hide original loose cord coil once wrapped around the joint
+    gCord.visible = false
+    const cSh = this.contactShadows.get(cord.nid)
+    if (cSh) cSh.visible = false
 
+    // Settle coaxial extended pole back on oak table
+    const settleA = mid.clone().setY(0).add(new THREE.Vector3(-0.14, 0, 0))
+    const settleB = mid.clone().setY(0).add(new THREE.Vector3(0.14, 0, 0))
+    await this.runAnim(260, u => {
+      const e = easeInOut(u)
+      gA.position.lerp(settleA, e)
+      gB.position.lerp(settleB, e)
+      ropeMesh.position.copy(gA.position).lerp(gB.position, 0.5).setY(0.028)
+      this.syncItemShadow(shaftA.nid)
+      this.syncItemShadow(shaftB.nid)
+    })
+
+    const offsetInTip = gB.position.clone().sub(gA.position)
+    this.lashes.push({
+      tipNid: shaftA.nid,
+      extNid: shaftB.nid,
+      cordNid: cord.nid,
+      ropeMesh,
+      offsetInTip,
+      relQuat: new THREE.Quaternion(),
+    })
+    this.entityInitPos.set(shaftA.nid, gA.position.clone())
+    this.entityInitPos.set(shaftB.nid, gB.position.clone())
+
+    const combinedCm = Math.round(((shaftA.specs.hook_m ?? shaftA.size_m[0]) + (shaftB.specs.poke_m ?? shaftB.size_m[0])) * 100)
     return {
       ok: true,
       action: 'tie',
-      text_en: `[${rope.letter}] bound [${front.letter}] + [${back.letter}] coaxially into a ${Math.round(combinedLen * 100)} cm extended hooked pole!`,
-      text_zh: `[${rope.letter}] 已将 [${front.letter}] 与 [${back.letter}] 同轴扎紧，形成 ${Math.round(combinedLen * 100)} cm 延长钩杆！`,
-      goalDone: false,
+      text_en: `Lashed ${shaftA.en} + ${shaftB.en} coaxially with ${cord.en}! Now use ${shaftA.letter} on the high target.`,
+      text_zh: `已用 ${cord.zh} 将 ${shaftA.zh} 与 ${shaftB.zh} 同轴扎紧！现在可用 ${shaftA.letter} 够取高处目标。`,
+      goalDone: this.checkGoalDone(),
+      metricLabel: `~${Math.max(58, combinedCm)} cm pole`,
     }
   }
 
-  // ---- 360° Dark-Studio Object Inspector ----
-  public attachInspectorCanvas(canvas: HTMLCanvasElement | null): void {
-    if (this.inspRenderer) {
-      this.inspCtrl?.dispose()
-      this.inspEnvDisp?.()
-      this.inspRenderer.dispose()
-      this.inspRenderer = null
-      this.inspScene = null
-      this.inspCam = null
-      this.inspCtrl = null
-      this.inspRoot = null
-    }
-    this.inspCanvas = canvas
-    if (!canvas) return
+  private async animateToolOnPlace(
+    tool: UniverseItem,
+    place: UniversePlace,
+    verb: Verb,
+    willSucceed: boolean,
+    isLashed: boolean,
+  ): Promise<ActionFeedback> {
+    const gTool = this.entityGroups.get(tool.nid)!
+    const gPlace = this.entityGroups.get(place.nid)!
+    const startPos = gTool.position.clone()
+    const startQuat = gTool.quaternion.clone()
+    const targetPos = gPlace.position.clone()
 
-    const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
-    r.toneMapping = THREE.ACESFilmicToneMapping
-    r.toneMappingExposure = 1.18
-    r.outputColorSpace = THREE.SRGBColorSpace
-    r.setSize(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight), false)
+    const placeMeta = getAssetMeta(place.draw_before)
+    const placeH = placeMeta?.s?.[2] ?? 0.24
+    const handCap = place.hand_max_z ?? this.manifest?.hand_max_z ?? 0.62
+
+    // Special 2-stage fluid scoop-and-pour animation for `contain`!
+    if (verb === 'contain') {
+      const needsScoop = !tool.specs.holds_water_now && Boolean(this.waterTubGroup)
+      const tubTop = this.waterTubPos.clone().add(new THREE.Vector3(0, 0.08, 0))
+      const tubHover = this.waterTubPos.clone().add(new THREE.Vector3(0, 0.28, 0))
+      const pourPos = targetPos.clone().add(new THREE.Vector3(0, Math.min(handCap - 0.05, Math.max(0.26, placeH + 0.14)), 0))
+
+      if (needsScoop) {
+        // 1. Move to water basin & dip
+        await this.runAnim(440, u => {
+          const e = easeInOut(u)
+          gTool.position.lerpVectors(startPos, tubTop, e)
+          gTool.position.y += Math.sin(u * Math.PI) * 0.18
+          this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+          this.syncItemShadow(tool.nid)
+        })
+        this.spawnDrops(tubTop.clone().add(new THREE.Vector3(0, 0.03, 0)), 14, 0x38bdf8, 0.05)
+
+        // 2. Lift out of water basin — if perforated/non-watertight lure, drain straight back into basin!
+        const isLeaky = tool.specs.watertight !== true
+        await this.runAnim(420, u => {
+          const e = easeInOut(u)
+          gTool.position.lerpVectors(tubTop, tubHover, e)
+          this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+          this.syncItemShadow(tool.nid)
+          if (isLeaky && Math.random() < 0.55) {
+            this.spawnDrops(gTool.position.clone().add(new THREE.Vector3(0, -0.02, 0)), 4, 0x38bdf8, 0.055)
+          }
+        })
+
+        if (isLeaky) {
+          // Return leaky lure to table & report honest leak failure
+          await this.runAnim(360, u => {
+            const e = easeInOut(u)
+            gTool.position.lerpVectors(tubHover, startPos, e)
+            this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+            this.syncItemShadow(tool.nid)
+          })
+          return {
+            ok: false,
+            action: 'contain',
+            text_en: `${tool.en} is not watertight — every drop leaked straight back into the basin mid-air!`,
+            text_zh: `${tool.zh} 并不密封（存在孔洞/缝隙或无有效容腔），刚提起水就全部漏回水槽！`,
+            goalDone: false,
+            metricLabel: 'Leaked 0 mL',
+          }
+        }
+      }
+
+      // 3. Carry to target & pour blue water stream
+      const carryFrom = needsScoop ? tubHover : startPos
+      await this.runAnim(520, u => {
+        const e = easeInOut(u)
+        gTool.position.lerpVectors(carryFrom, pourPos, e)
+        gTool.position.y += Math.sin(u * Math.PI) * 0.1
+        this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+        this.syncItemShadow(tool.nid)
+      })
+
+      await this.runAnim(540, u => {
+        const tilt = Math.sin(u * Math.PI) * 1.18
+        gTool.quaternion.copy(startQuat).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), tilt))
+        if (u > 0.15 && u < 0.85 && Math.random() < 0.72) {
+          this.spawnDrops(gTool.position.clone().add(new THREE.Vector3(-0.04, -0.02, 0)), 4, 0x22a6f2, 0.035)
+        }
+        this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+      })
+
+      let unlocked: string[] = []
+      if (willSucceed) {
+        unlocked = await this.revealPlaceContents(place, 'contain')
+      }
+
+      await this.runAnim(360, u => {
+        const e = easeInOut(u)
+        gTool.position.lerpVectors(pourPos, startPos, e)
+        gTool.quaternion.slerpQuaternions(gTool.quaternion, startQuat, e)
+        this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+        this.syncItemShadow(tool.nid)
+      })
+
+      return this.formatOutcome(tool, place, 'contain', willSucceed, unlocked, isLashed)
+    }
+
+    // Standard physical trajectories for pound / pry / cut / heat / poke / hook / tie
+    const isHighLimited = place.kind === 'reach_cavity' && handCap <= 0.48
+    const approachY = isHighLimited && !isLashed
+      ? handCap - 0.02
+      : Math.min(handCap + (isLashed ? 0.34 : 0.0), Math.max(0.14, placeH + 0.1))
+    const approachPos = targetPos.clone().add(new THREE.Vector3(0, approachY, verb === 'poke' || verb === 'hook' ? 0.24 : 0.02))
+
+    // 1. Lift & move to target
+    await this.runAnim(460, u => {
+      const e = easeInOut(u)
+      gTool.position.lerpVectors(startPos, approachPos, e)
+      gTool.position.y += Math.sin(u * Math.PI) * (isHighLimited && !isLashed ? 0.04 : 0.14)
+      this.moveGantryOverhead(gTool.position.x, gTool.position.z, isLashed ? Math.min(handCap - 0.04, gTool.position.y - 0.24) : gTool.position.y)
+      this.syncItemShadow(tool.nid)
+      if (isLashed) this.syncLashedCompanion(tool.nid)
+    })
+
+    // 2. Verb-specific physical interaction stroke + VFX
+    await this.runAnim(480, u => {
+      if (verb === 'pound') {
+        const strike = u < 0.45 ? easeInOut(u / 0.45) : 1 - easeInOut((u - 0.45) / 0.55) * 0.45
+        gTool.position.y = approachPos.y + 0.16 * (1 - strike) - 0.1 * strike
+        const pitch = -0.65 * strike
+        gTool.quaternion.copy(startQuat).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch))
+      } else if (verb === 'pry') {
+        const rock = Math.sin(u * Math.PI * 2) * 0.45
+        gTool.position.y = approachPos.y - 0.06 + Math.abs(rock) * 0.05
+        gTool.quaternion.copy(startQuat).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rock))
+      } else if (verb === 'cut') {
+        const sweep = Math.sin(u * Math.PI * 3) * 0.11
+        gTool.position.x = approachPos.x + sweep
+        gTool.position.y = approachPos.y - 0.05
+      } else if (verb === 'heat') {
+        gTool.position.y = approachPos.y - 0.04 + Math.sin(u * Math.PI * 4) * 0.015
+        if (willSucceed && Math.random() < 0.45) {
+          this.spawnDrops(targetPos.clone().add(new THREE.Vector3(0, placeH * 0.65, 0)), 2, 0xff922b, 0.06, 0.85)
+        }
+      } else if (verb === 'poke') {
+        const thrust = Math.sin(u * Math.PI) * 0.24
+        gTool.position.z = approachPos.z - thrust
+      } else if (verb === 'hook') {
+        if (isHighLimited && !isLashed) {
+          // Stop visibly short at the 42 cm ceiling ring!
+          gTool.position.y = handCap - 0.02 + Math.sin(u * Math.PI * 2) * 0.015
+        } else {
+          const pull = Math.sin(u * Math.PI) * 0.22
+          gTool.position.z = approachPos.z - 0.18 + pull
+        }
+      } else if (verb === 'tie') {
+        const ang = u * Math.PI * 4
+        gTool.position.set(targetPos.x + Math.cos(ang) * 0.16, approachPos.y - 0.04, targetPos.z + Math.sin(ang) * 0.16)
+      }
+      this.moveGantryOverhead(gTool.position.x, gTool.position.z, isLashed ? Math.min(handCap - 0.04, gTool.position.y - 0.24) : gTool.position.y)
+      this.syncItemShadow(tool.nid)
+      if (isLashed) this.syncLashedCompanion(tool.nid)
+    })
+
+    // Trigger shards / sparks + real Cycles .before -> .after transformation on pass!
+    let unlocked: string[] = []
+    if (willSucceed) {
+      if (verb === 'pound') this.spawnShards(targetPos, 0xddd4c5, 16)
+      if (verb === 'heat') this.spawnDrops(targetPos.clone().add(new THREE.Vector3(0, 0.12, 0)), 18, 0xf59e0b, 0.08, -2.5)
+      if (verb === 'cut') this.spawnShards(targetPos, 0xc7b299, 8)
+      unlocked = await this.revealPlaceContents(place, verb)
+    }
+
+    // 3. Return tool cleanly to tabletop
+    const curP = gTool.position.clone()
+    const curQ = gTool.quaternion.clone()
+    await this.runAnim(360, u => {
+      const e = easeInOut(u)
+      gTool.position.lerpVectors(curP, startPos, e)
+      gTool.quaternion.slerpQuaternions(curQ, startQuat, e)
+      this.moveGantryOverhead(gTool.position.x, gTool.position.z, gTool.position.y)
+      this.syncItemShadow(tool.nid)
+      if (isLashed) this.syncLashedCompanion(tool.nid)
+    })
+
+    return this.formatOutcome(tool, place, verb, willSucceed, unlocked, isLashed)
+  }
+
+  private formatOutcome(
+    tool: UniverseItem,
+    place: UniversePlace,
+    verb: Verb,
+    ok: boolean,
+    unlocked: string[],
+    isLashed: boolean,
+  ): ActionFeedback {
+    const goalDone = this.checkGoalDone()
+    const metricLabel = this.metricBadgeFor(tool, place, verb, ok, isLashed)
+
+    if (ok) {
+      const revealEn = unlocked.length > 0 ? ` Released: ${unlocked.join(', ')}.` : ''
+      const revealZh = unlocked.length > 0 ? ` 释放物品：${unlocked.join('、')}。` : ''
+      const verbPastEn: Record<string, string> = {
+        pound: 'shattered',
+        pry: 'pried open',
+        cut: 'sliced through',
+        heat: 'melted',
+        contain: 'poured water into',
+        poke: 'pushed free',
+        hook: 'hooked and pulled',
+        tie: 'bound tightly',
+      }
+      const verbPastZh: Record<string, string> = {
+        pound: '成功砸开了',
+        pry: '成功撬开了',
+        cut: '成功割开了',
+        heat: '成功熔开了',
+        contain: '成功注水激活了',
+        poke: '成功戳通了',
+        hook: '成功勾出了',
+        tie: '成功捆紧了',
+      }
+      return {
+        ok: true,
+        action: verb,
+        text_en: `${tool.en}${isLashed ? ' (lashed pole)' : ''} ${verbPastEn[verb] ?? 'opened'} ${place.en}!${revealEn}`,
+        text_zh: `${tool.zh}${isLashed ? '（捆绑延长杆）' : ''} ${verbPastZh[verb] ?? '解开了'} ${place.zh}！${revealZh}`,
+        goalDone,
+        metricLabel,
+      }
+    }
+
+    // Honest physical failure diagnosis using SI tool/place specs!
+    const handCap = place.hand_max_z ?? this.manifest?.hand_max_z ?? 0.62
+    let reasonEn = `${tool.en} failed to ${verb} ${place.en} — physical affordance mismatch.`
+    let reasonZh = `${tool.zh} 无法对 ${place.zh} 完成该动作——关键物理属性不满足要求。`
+
+    if (place.kind === 'reach_cavity' && handCap <= 0.48 && !isLashed) {
+      reasonEn = `Gripper hit the ${Math.round(handCap * 100)} cm ceiling! ${tool.en} alone is too short — lash it to an extension shaft with cord first.`
+      reasonZh = `机械臂受限于 ${Math.round(handCap * 100)} cm 限高线！单用 ${tool.zh} 长度不够，请先用绳索将其与延长杆捆绑。`
+    } else if (verb === 'pound') {
+      reasonEn = `${tool.en} (${tool.mass_kg.toFixed(2)} kg) bounced off ${place.en} — insufficient hard impact energy.`
+      reasonZh = `${tool.zh}（${tool.mass_kg.toFixed(2)} kg）弹开了，冲击动能或硬度不足以击碎 ${place.zh}。`
+    } else if (verb === 'pry') {
+      reasonEn = `${tool.en} slipped or flexed on ${place.en} — lacks a thin rigid wedge with enough bending torque.`
+      reasonZh = `${tool.zh} 无法楔入或发力弯曲，撬动力矩不足以开启 ${place.zh}。`
+    } else if (verb === 'cut') {
+      reasonEn = `${tool.en} could not sever ${place.en} — blade edge is missing, dull, or too soft.`
+      reasonZh = `${tool.zh} 缺乏锋利硬质刃口，无法割断 ${place.zh} 的束缚。`
+    } else if (verb === 'heat') {
+      reasonEn = `${tool.en} (${Math.round(tool.specs.heat_C ?? 22)} °C) cannot melt ${place.en} — not an active high-temperature heat source.`
+      reasonZh = `${tool.zh}（${Math.round(tool.specs.heat_C ?? 22)} °C）温度不够，无法融化 ${place.zh} 的蜡/冰封。`
+    } else if (verb === 'contain') {
+      reasonEn = `${tool.en} failed to transfer sufficient water to ${place.en} (perforated, non-watertight, or insufficient volume).`
+      reasonZh = `${tool.zh} 无法向 ${place.zh} 注入足够水量（漏水、非容器或容积不足）。`
+    } else if (verb === 'poke') {
+      reasonEn = `${tool.en} buckled or could not clear ${place.en} — needs a slender, rigid, sufficiently long shaft.`
+      reasonZh = `${tool.zh} 太软、太短或过粗，无法顺利戳通 ${place.zh}。`
+    } else if (verb === 'hook') {
+      reasonEn = `${tool.en} slipped past ${place.en} — lacks a rigid curved catch or enough reach.`
+      reasonZh = `${tool.zh} 缺少刚性弯钩或触达长度不足，无法从 ${place.zh} 中勾出目标。`
+    } else if (verb === 'tie') {
+      reasonEn = `${tool.en} cannot securely bind ${place.en} — too short, stiff, or weak under tension.`
+      reasonZh = `${tool.zh} 过短、过硬或抗拉强度不足，无法扎紧 ${place.zh}。`
+    }
+
+    return {
+      ok: false,
+      action: verb,
+      text_en: reasonEn,
+      text_zh: reasonZh,
+      goalDone: false,
+      metricLabel,
+    }
+  }
+
+  private metricBadgeFor(
+    tool: UniverseItem,
+    place: UniversePlace,
+    verb: Verb,
+    ok: boolean,
+    isLashed: boolean,
+  ): string | undefined {
+    if (isLashed) return ok ? 'Lashed ✓' : 'Lashed ✗'
+    if (verb === 'pound' && tool.specs.pound_J !== null) return `${tool.specs.pound_J.toFixed(1)} J`
+    if (verb === 'pry' && tool.specs.pry_Nm !== null) return `${tool.specs.pry_Nm.toFixed(1)} N·m`
+    if (verb === 'heat') return `${Math.round(tool.specs.heat_C ?? 22)} °C`
+    if (verb === 'contain' && tool.specs.vol_ml !== null) return `${Math.round(tool.specs.vol_ml)} mL`
+    if (verb === 'poke' && tool.specs.poke_m !== null) return `${Math.round(tool.specs.poke_m * 100)} cm`
+    if (verb === 'hook' && tool.specs.hook_m !== null) return `${Math.round(tool.specs.hook_m * 100)} cm`
+    if (verb === 'tie' && tool.specs.tie_N !== null) return `${Math.round(tool.specs.tie_N)} N`
+    if (place.hand_max_z && place.hand_max_z <= 0.48) return `≤ ${Math.round(place.hand_max_z * 100)} cm`
+    return undefined
+  }
+
+  // ---- Projected 3D Badges ----
+  private pushBadges(force = false): void {
+    if (!this.manifest || !this.callbacks.onBadgesUpdate) return
+    const now = performance.now()
+    if (!force && now - this.lastBadgePushMs < 40) return
+    this.lastBadgePushMs = now
+
+    const w = this.canvas.clientWidth
+    const h = this.canvas.clientHeight
+    if (w < 2 || h < 2) return
+
+    const out: ProjectedBadge[] = []
+    const v = new THREE.Vector3()
+
+    for (const pl of this.manifest.places) {
+      const grp = this.entityGroups.get(pl.nid)
+      if (!grp || !grp.visible) continue
+      const meta = getAssetMeta(this.solvedPlaces.has(pl.nid) ? pl.draw_after : pl.draw_before)
+      const topY = Math.min(0.68, (meta?.s?.[2] ?? 0.22) + 0.06)
+      v.copy(grp.position).add(new THREE.Vector3(0, topY, 0))
+      v.project(this.camera)
+      const vis = v.z >= -1 && v.z <= 1
+      const hostsCount = this.manifest.items.filter(x => x.loc === pl.nid || x.crafted_from === pl.nid).length
+      out.push({
+        nid: pl.nid,
+        letter: pl.letter,
+        label_en: pl.en,
+        label_zh: pl.zh,
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        visible: vis,
+        kind: 'place',
+        hostsCount,
+        unlocked: this.solvedPlaces.has(pl.nid),
+      })
+    }
+
+    if (this.manifest.water && this.waterTubGroup) {
+      v.copy(this.waterTubGroup.position).add(new THREE.Vector3(0, 0.16, 0))
+      v.project(this.camera)
+      out.push({
+        nid: 'water',
+        letter: this.manifest.water.letter,
+        label_en: 'Water Basin',
+        label_zh: '储水槽',
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        visible: v.z >= -1 && v.z <= 1,
+        kind: 'water',
+        hostsCount: 0,
+        unlocked: true,
+      })
+    }
+
+    for (const it of this.manifest.items) {
+      const grp = this.entityGroups.get(it.nid)
+      if (!grp || !grp.visible) continue
+      const meta = getAssetMeta(it.draw_key)
+      const topY = Math.min(0.55, (meta?.s?.[2] ?? 0.14) + 0.05)
+      v.copy(grp.position).add(new THREE.Vector3(0, topY, 0))
+      v.project(this.camera)
+      out.push({
+        nid: it.nid,
+        letter: it.letter,
+        label_en: it.en,
+        label_zh: it.zh,
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        visible: v.z >= -1 && v.z <= 1,
+        kind: 'item',
+        hostsCount: 0,
+        unlocked: true,
+      })
+    }
+
+    this.callbacks.onBadgesUpdate(out)
+  }
+
+  // ---- Dedicated 360° Dark-Studio Inspector ----
+  public attachInspectorCanvas(canvas: HTMLCanvasElement | null): void {
+    if (this.inspCanvas === canvas) return
+    this.inspCtrl?.dispose()
+    this.inspEnvDisp?.()
+    this.inspRenderer?.dispose()
+    this.inspCanvas = canvas
+    this.inspRenderer = null
+    this.inspScene = null
+    this.inspCam = null
+    this.inspCtrl = null
+    this.inspRoot = null
+    this.inspEnvDisp = null
+    this.inspOpen = false
+
+    if (!canvas) return
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0))
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.14
+    renderer.outputColorSpace = THREE.SRGBColorSpace
 
     const sc = new THREE.Scene()
-    sc.background = new THREE.Color(0x11151d)
-    const cam = new THREE.PerspectiveCamera(36, Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight), 0.01, 20)
-    cam.position.set(0.35, 0.24, 0.42)
+    sc.background = new THREE.Color(0x131720)
+    sc.add(new THREE.HemisphereLight(0xfffaf2, 0x262e3d, 0.72))
+    const k1 = new THREE.DirectionalLight(0xfff8ee, 1.9)
+    k1.position.set(1.8, 2.4, 1.8)
+    sc.add(k1)
+    const k2 = new THREE.DirectionalLight(0xa8d1ff, 0.72)
+    k2.position.set(-1.6, 1.2, -1.5)
+    sc.add(k2)
+    const k3 = new THREE.DirectionalLight(0xffe0b8, 0.55)
+    k3.position.set(0.2, -1.2, 1.4)
+    sc.add(k3)
 
+    const cam = new THREE.PerspectiveCamera(34, 1, 0.04, 20)
+    cam.position.set(0.0, 0.58, 1.42)
     const ctrl = new OrbitControls(cam, canvas)
     ctrl.enableDamping = true
-    ctrl.dampingFactor = 0.08
-    ctrl.enablePan = false
-    ctrl.addEventListener('change', () => {
-      this.inspDirty = true
-    })
-    ctrl.addEventListener('start', () => {
-      this.inspSpinUntilMs = 0
-    })
-
-    sc.add(new THREE.HemisphereLight(0xfffaf2, 0x3b4456, 0.65))
-    const k1 = new THREE.DirectionalLight(0xfff8ee, 1.8)
-    k1.position.set(1.5, 2.2, 1.6)
-    sc.add(k1)
-    const k2 = new THREE.DirectionalLight(0xaad0ff, 0.75)
-    k2.position.set(-1.6, 1.0, -1.3)
-    sc.add(k2)
+    ctrl.dampingFactor = 0.09
+    ctrl.minDistance = 0.55
+    ctrl.maxDistance = 3.2
+    ctrl.addEventListener('change', () => { this.inspDirty = true })
 
     const root = new THREE.Group()
     sc.add(root)
 
-    this.inspRenderer = r
+    this.inspRenderer = renderer
     this.inspScene = sc
     this.inspCam = cam
     this.inspCtrl = ctrl
     this.inspRoot = root
 
-    void loadStudioHdrBuffer().then(buf => {
-      if (this.disposed || !this.inspRenderer || !this.inspScene) return
-      const built = buildHdrEnvTexture(this.inspRenderer, buf)
+    void loadRoomHdrBuffer('studio').then(buf => {
+      if (this.inspRenderer !== renderer || this.disposed) return
+      const built = buildHdrEnvTexture(renderer, buf)
       this.inspEnvDisp = built.dispose
-      this.inspScene.environment = built.env
+      sc.environment = built.env
       this.inspDirty = true
     })
   }
 
-  public async showInInspector(asmId: string | null): Promise<void> {
-    this.inspOpen = Boolean(asmId)
-    if (!asmId || !this.inspRoot || !this.inspCam || !this.inspCtrl || !this.inspRenderer || !this.inspCanvas) return
-
-    this.inspRenderer.setSize(
-      Math.max(1, this.inspCanvas.clientWidth),
-      Math.max(1, this.inspCanvas.clientHeight),
-      false,
-    )
-    this.inspCam.aspect = Math.max(1, this.inspCanvas.clientWidth) / Math.max(1, this.inspCanvas.clientHeight)
-    this.inspCam.updateProjectionMatrix()
-
+  public async showInInspector(nid: string | null): Promise<void> {
+    const gen = ++this.inspLoadGen
+    if (!this.inspRoot || !this.inspScene || !this.inspCam || !this.inspCtrl) {
+      this.inspOpen = false
+      return
+    }
     while (this.inspRoot.children.length) this.inspRoot.remove(this.inspRoot.children[0])
-    this.inspRoot.position.set(0, 0, 0)
-    this.inspRoot.rotation.set(0, 0, 0)
-    this.inspRoot.scale.setScalar(1)
-
-    const inner = new THREE.Group()
-    const bnames = this.asmBodyList.get(asmId) ?? []
-    const rootPos = this.bodyInitPos.get(`${asmId}__body`) ?? new THREE.Vector3()
-    for (const bname of bnames) {
-      const src = this.bodyGroups.get(bname)
-      const meta = this.bodyMetaMap.get(bname)
-      if (!src || !meta || meta.detachable_role === 'shard') continue
-      const clone = src.clone(true)
-      // Remove internal water-volume helper meshes so Box3 fits the true object geometry tightly!
-      for (let ci = clone.children.length - 1; ci >= 0; ci--) {
-        if (clone.children[ci].userData?.isWaterMesh) clone.remove(clone.children[ci])
-      }
-      clone.visible = true
-      clone.scale.setScalar(1)
-      clone.position.sub(rootPos)
-      inner.add(clone)
+    if (!nid) {
+      this.inspOpen = false
+      return
+    }
+    const ent = this.getEntityByNid(nid)
+    if (!ent || !ent.drawKey) {
+      this.inspOpen = false
+      return
     }
 
-    const box = new THREE.Box3().setFromObject(inner)
+    this.inspOpen = true
+    const grp = await loadCyclesAssetGroup(ent.drawKey, () => { this.inspDirty = true })
+    if (this.disposed || gen !== this.inspLoadGen || !this.inspRoot) return
+
+    // Normalize bounding sphere strictly to radius = 0.52 m so EVERY object fills the 360° viewport crisply!
+    const box = new THREE.Box3().setFromObject(grp)
     const center = box.getCenter(new THREE.Vector3())
     const sphere = box.getBoundingSphere(new THREE.Sphere())
-    inner.position.sub(center)
-    // Normalize every inspected asset to radius=0.52m so tiny and large objects alike fill ~65% of the studio frame!
-    const normScale = sphere.radius > 1e-4 ? 0.52 / sphere.radius : 1
+    grp.position.sub(center)
     const holder = new THREE.Group()
-    holder.scale.setScalar(normScale)
-    holder.add(inner)
-    this.inspRoot.add(holder)
+    const scale = sphere.radius > 1e-4 ? 0.52 / sphere.radius : 1.0
+    holder.scale.setScalar(scale)
+    holder.add(grp)
 
-    const asp = Math.max(0.5, this.inspCam.aspect)
-    const zoom = asp < 1.0 ? Math.min(1.45, 1.05 / asp) : 1.0
-    this.inspCam.position.set(0.82 * zoom, 0.54 * zoom, 1.24 * zoom)
+    this.inspRoot.add(holder)
+    this.inspRoot.rotation.set(0, 0.35, 0)
+    this.inspCam.position.set(0.0, 0.56, 1.42)
     this.inspCtrl.target.set(0, 0, 0)
     this.inspCtrl.update()
-    this.inspSpinUntilMs = performance.now() + 14000
+    this.inspSpinUntilMs = performance.now() + 9000
     this.inspDirty = true
   }
 
-  private pushBadges(force = false): void {
-    if (!this.callbacks.onBadgesUpdate || !this.manifest) return
-    const now = performance.now()
-    if (!force && now - this.lastBadgePushMs < 50) return
-    this.lastBadgePushMs = now
-
-    const w = this.canvas.clientWidth
-    const h = this.canvas.clientHeight
-    const v = new THREE.Vector3()
-    const out: ProjectedBadge[] = []
-    for (const a of this.manifest.assemblies) {
-      const grp = this.getAsmGroup(a.asm_id)
-      if (!grp || !grp.visible) continue
-      const isHosted = Boolean(this.sim.hostedNow[a.asm_id])
-      if (isHosted) continue
-      v.copy(grp.position)
-      v.y += a.capabilities.shelf_z ? (a.capabilities.shelf_z as number) + 0.14 : 0.14
-      v.project(this.camera)
-      const vis = v.z >= -1 && v.z <= 1
-      out.push({
-        asm_id: a.asm_id,
-        letter: a.letter,
-        label_en: a.label_en,
-        label_zh: a.label_zh,
-        x: (v.x * 0.5 + 0.5) * w,
-        y: (-v.y * 0.5 + 0.5) * h,
-        visible: vis,
-        hosted: isHosted,
-        hostsCount: a.hosts.length,
-        unlocked: this.isContainerUnlocked(a.asm_id),
-        isWaterSource: Boolean(a.capabilities.is_water_source),
-      })
-    }
-    this.callbacks.onBadgesUpdate(out)
-  }
-
-  private stepBallisticsAndDrops(dt: number): boolean {
-    let anyActive = false
-    for (const b of this.ballistics) {
-      if (!b.active) continue
-      anyActive = true
-      b.vel.y += -9.81 * dt
-      b.grp.position.addScaledVector(b.vel, dt)
-      b.grp.rotation.x += b.angVel.x * dt
-      b.grp.rotation.y += b.angVel.y * dt
-      b.grp.rotation.z += b.angVel.z * dt
-      if (b.grp.position.y <= b.floorY) {
-        b.grp.position.y = b.floorY
-        if (Math.abs(b.vel.y) > 0.25 && b.bounces < 3) {
-          b.vel.y = -b.vel.y * 0.36
-          b.vel.x *= 0.62
-          b.vel.z *= 0.62
-          b.angVel.multiplyScalar(0.55)
-          b.bounces++
-        } else {
-          b.vel.multiplyScalar(0.75)
-          b.angVel.multiplyScalar(0.65)
-          if (b.vel.lengthSq() < 0.001) b.active = false
-        }
-      }
-    }
-
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i]
-      anyActive = true
-      d.life += dt
-      d.vel.y += WATER_GRAV * dt
-      d.mesh.position.addScaledVector(d.vel, dt)
-      if (d.mesh.position.y <= d.floorY || d.life >= d.maxLife) {
-        this.dripGroup.remove(d.mesh)
-        ;(d.mesh.material as THREE.Material).dispose()
-        this.drops.splice(i, 1)
-      }
-    }
-    return anyActive
-  }
-
+  // ---- Main Render Loop with Strict Zero-GPU Idle Guard ----
   private loop = (now: number): void => {
     if (this.disposed) return
     this.rafId = requestAnimationFrame(this.loop)
-
-    // Strict zero-GPU guard when browser tab is hidden!
-    if (document.hidden) return
-
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000))
     this.lastFrameMs = now
+    if (document.hidden) return
 
-    const hasMotion = this.stepBallisticsAndDrops(dt)
-    const idleMs = now - this.lastActivityMs
-    const hasWater = this.vesselWaterMeshes.size > 0 && idleMs < 6000
-    const ctrlChanged = this.controls.update()
-
-    if (hasMotion || hasWater || ctrlChanged || this.renderDirty || this.busy) {
-      if (hasWater) {
-        this.waterNormalTex.offset.x = (now * 0.00008) % 1
-        this.waterNormalTex.offset.y = (now * 0.00005) % 1
+    // Update water droplets
+    if (this.drops.length > 0) {
+      for (let i = this.drops.length - 1; i >= 0; i--) {
+        const d = this.drops[i]
+        d.life += dt
+        d.vel.y += d.grav * dt
+        d.mesh.position.addScaledVector(d.vel, dt)
+        if (d.mesh.position.y < d.floorY) {
+          d.mesh.position.y = d.floorY
+          d.vel.y *= -0.18
+          d.vel.x *= 0.65
+          d.vel.z *= 0.65
+        }
+        if (d.life >= d.maxLife) {
+          this.vfxGroup.remove(d.mesh)
+          this.drops.splice(i, 1)
+        }
       }
-      if (this.shadowDirty || hasMotion || this.busy) {
+      this.renderDirty = true
+    }
+
+    // Update ballistic fracture shards
+    if (this.shards.length > 0) {
+      for (let i = this.shards.length - 1; i >= 0; i--) {
+        const s = this.shards[i]
+        s.life += dt
+        if (s.bounces < 4) {
+          s.vel.y -= 9.8 * dt
+          s.mesh.position.addScaledVector(s.vel, dt)
+          s.mesh.rotation.x += s.angVel.x * dt
+          s.mesh.rotation.y += s.angVel.y * dt
+          s.mesh.rotation.z += s.angVel.z * dt
+          if (s.mesh.position.y < s.floorY) {
+            s.mesh.position.y = s.floorY
+            s.vel.y = Math.abs(s.vel.y) * 0.36
+            s.vel.x *= 0.62
+            s.vel.z *= 0.62
+            s.angVel.multiplyScalar(0.6)
+            s.bounces++
+          }
+        }
+        if (s.life > 3.6) {
+          this.vfxGroup.remove(s.mesh)
+          this.shards.splice(i, 1)
+        }
+      }
+      this.renderDirty = true
+    }
+
+    const dampingActive = now - this.lastActivityMs < 750
+    if (dampingActive) this.controls.update()
+
+    if (this.renderDirty || dampingActive || this.busy) {
+      // Auto-hide front overhead gantry beam whenever portrait/elevated camera looks across it
+      if (this.frontGantryBeam) {
+        this.frontGantryBeam.visible = this.camera.aspect >= 1.05 && this.camera.position.y < 1.38
+      }
+      if (this.shadowDirty) {
         this.renderer.shadowMap.needsUpdate = true
         this.shadowDirty = false
       }
-      if (this.frontGantryBeam) {
-        this.frontGantryBeam.visible = this.camera.aspect >= 1.05 && this.camera.position.y < 1.05 && this.camera.position.z < 1.95
-      }
       this.renderer.render(this.scene, this.camera)
-      this.renderDirty = false
       this.pushBadges(false)
+      this.renderDirty = false
     }
 
-    // 360° Inspector render (throttled & auto-stops after 14s!)
-    if (this.inspOpen && this.inspRenderer && this.inspScene && this.inspCam && this.inspCtrl && this.inspRoot) {
-      const spinning = now < this.inspSpinUntilMs
-      if (spinning && now - this.inspLastRenderMs > 32) {
+    // Render 360° Inspector only while modal is open
+    if (this.inspOpen && this.inspRenderer && this.inspScene && this.inspCam && this.inspCanvas && this.inspRoot) {
+      const iw = Math.max(2, this.inspCanvas.clientWidth)
+      const ih = Math.max(2, this.inspCanvas.clientHeight)
+      if (this.inspCanvas.width !== Math.round(iw * this.inspRenderer.getPixelRatio()) || this.inspCanvas.height !== Math.round(ih * this.inspRenderer.getPixelRatio())) {
+        this.inspRenderer.setSize(iw, ih, false)
+        this.inspCam.aspect = iw / ih
+        this.inspCam.updateProjectionMatrix()
+        this.inspDirty = true
+      }
+      if (now < this.inspSpinUntilMs && now - this.inspLastRenderMs > 28) {
         this.inspRoot.rotation.y += 0.011
         this.inspDirty = true
       }
-      if (this.inspCtrl.update()) this.inspDirty = true
+      this.inspCtrl?.update()
       if (this.inspDirty) {
         this.inspRenderer.render(this.inspScene, this.inspCam)
         this.inspDirty = false
@@ -2052,10 +2112,14 @@ export class TeaseWorkbench3D {
     this.canvas.removeEventListener('pointerup', this.onPointerUp)
     window.removeEventListener('resize', this.onResize)
     document.removeEventListener('visibilitychange', this.onVisChange)
-    this.clearWorld()
     this.controls.dispose()
     this.envDisp?.()
-    this.renderer.dispose()
     this.attachInspectorCanvas(null)
+    this.contactShadowTex.dispose()
+    this.contactShadowGeo.dispose()
+    this.waterNormalTex.dispose()
+    this.dropGeo.dispose()
+    this.shardGeo.dispose()
+    this.renderer.dispose()
   }
 }

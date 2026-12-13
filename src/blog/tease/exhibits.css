@@ -130,7 +130,30 @@
 .tease-quick-chip:hover { border-color: var(--site-accent); color: var(--site-accent); }
 
 /* Eight Atoms Live 3D Cycles Showcase */
-.tease-atoms-box { display: grid; gap: 16px; }
+.tease-atoms-box { display: grid; gap: 14px; }
+.tease-atom-pair-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: var(--site-note);
+  color: var(--site-muted);
+}
+.tease-pair-counter { line-height: 1.4; }
+.tease-pair-next {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--site-rule);
+  color: var(--site-ink);
+  font-size: var(--site-note);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+.tease-pair-next:hover { border-color: var(--site-accent); color: var(--site-accent); }
 .tease-atom-3d { border: 1px solid var(--site-rule); background: var(--site-surface); }
 .tease-atom-3d-stage {
   position: relative;
