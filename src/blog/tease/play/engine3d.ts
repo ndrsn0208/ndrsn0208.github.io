@@ -3,12 +3,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
   PLAY_BASE,
   buildHdrEnvTexture,
-  fetchJsonGz,
   getAssetMeta,
   loadAssetsManifest,
   loadCyclesAssetGroup,
   loadPandaGlb,
   loadRoomHdrBuffer,
+  loadSceneManifest,
   makeContactShadowTexture,
   makeWaterNormalTexture,
 } from './qmesh'
@@ -792,7 +792,7 @@ export class TeaseWorkbench3D {
   public async loadScene(slug: string): Promise<UniverseSceneManifest> {
     const gen = ++this.sceneLoadGen
     await loadAssetsManifest()
-    const man = await fetchJsonGz<UniverseSceneManifest>(`${PLAY_BASE}/scenes/${slug}.json.gz`)
+    const man = await loadSceneManifest(slug)
     if (this.disposed || gen !== this.sceneLoadGen) return man
 
     this.clearWorld()

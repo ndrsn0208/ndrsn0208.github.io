@@ -1,20 +1,18 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
-import type { AssetBakeMeta, RoomName, ShowcasePair } from './types'
+import type { AssetBakeMeta, RoomName, ShowcasePair, UniverseSceneManifest } from './types'
 
 export const PLAY_BASE = '/blog-assets/tease/play'
 
 const jsonGzCache = new Map<string, Promise<unknown>>()
-const glbProtoCache = new Map<string, Promise<THREE.Group>>()
-const texPromiseCache = new Map<string, Promise<THREE.Texture | null>>()
-const matPromiseCache = new Map<string, Promise<THREE.Material>>()
+const pkgProtoCache = new Map<string, Promise<THREE.Group>>()
 const hdrBufCache = new Map<RoomName, Promise<ArrayBuffer>>()
 
 let assetsManifestPromise: Promise<Record<string, AssetBakeMeta>> | null = null
 let assetsManifestMap: Record<string, AssetBakeMeta> = {}
+let scenesBundlePromise: Promise<Record<string, UniverseSceneManifest>> | null = null
 
-const texLoader = new THREE.TextureLoader()
 const gltfLoader = new GLTFLoader()
 gltfLoader.setMeshoptDecoder(MeshoptDecoder)
 
@@ -57,6 +55,20 @@ export function loadAssetsManifest(): Promise<Record<string, AssetBakeMeta>> {
   return assetsManifestPromise
 }
 
+export function loadScenesBundle(): Promise<Record<string, UniverseSceneManifest>> {
+  if (!scenesBundlePromise) {
+    scenesBundlePromise = fetchJsonGz<Record<string, UniverseSceneManifest>>(`${PLAY_BASE}/scenes_bundle.json.gz`)
+  }
+  return scenesBundlePromise
+}
+
+export async function loadSceneManifest(slug: string): Promise<UniverseSceneManifest> {
+  const bundle = await loadScenesBundle()
+  const man = bundle[slug]
+  if (!man) throw new Error(`Scene not found in bundle: ${slug}`)
+  return man
+}
+
 export function loadShowcasePairs(): Promise<ShowcasePair[]> {
   return fetchJsonGz<ShowcasePair[]>(`${PLAY_BASE}/atoms_showcase.json.gz`)
 }
@@ -96,149 +108,158 @@ export function buildHdrEnvTexture(
   }
 }
 
-function loadGlbTexAsync(url: string, srgb: boolean): Promise<THREE.Texture | null> {
-  const key = `${url}|${srgb ? 1 : 0}`
-  if (!texPromiseCache.has(key)) {
-    const p = texLoader
-      .loadAsync(url)
-      .then(t => {
-        // glTF standard UV origin is top-left (trimesh flips v -> 1-v during GLB export)
-        t.flipY = false
-        t.wrapS = THREE.ClampToEdgeWrapping
-        t.wrapT = THREE.ClampToEdgeWrapping
-        t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-        t.anisotropy = 8
-        t.needsUpdate = true
-        return t
-      })
-      .catch(() => null)
-    texPromiseCache.set(key, p)
-  }
-  return texPromiseCache.get(key)!
+interface PkgHeader {
+  glb: [number, number]
+  rgb?: [number, number]
+  orm?: [number, number]
+  nrm?: [number, number]
+  emi?: [number, number]
+  tr?: [number, number]
 }
 
-function getCyclesMaterialAsync(drawKey: string, matKind: string): Promise<THREE.Material> {
-  const cacheKey = `${drawKey}::${matKind}`
-  if (!matPromiseCache.has(cacheKey)) {
-    const build = async (): Promise<THREE.Material> => {
-      const meta = assetsManifestMap[drawKey]
-      const f = meta?.f ?? { rgb: true, orm: false, nrm: false, emi: false, tr: false }
-      const kp = meta?.k?.[matKind] ?? meta?.k?.opaque ?? {
-        transmission: 0,
-        roughness: 0.45,
-        ior: 1.5,
-        alpha: 1,
-        emissive_scale: 0,
-      }
-      const base = `${PLAY_BASE}/draw/${drawKey}`
-
-      // Decode all required 512px WebP PBR channels in parallel BEFORE constructing the material!
-      // Guarantees ZERO black/untextured flashes on any frame!
-      const [tRgb, tOrm, tNrm, tEmi, tTr] = await Promise.all([
-        f.rgb ? loadGlbTexAsync(`${base}/rgb.webp`, true) : Promise.resolve(null),
-        f.orm ? loadGlbTexAsync(`${base}/orm.webp`, false) : Promise.resolve(null),
-        f.nrm ? loadGlbTexAsync(`${base}/normal.webp`, false) : Promise.resolve(null),
-        f.emi ? loadGlbTexAsync(`${base}/emissive.webp`, true) : Promise.resolve(null),
-        f.tr ? loadGlbTexAsync(`${base}/transmission.webp`, false) : Promise.resolve(null),
-      ])
-
-      if (matKind === 'flame') {
-        const opts: THREE.MeshBasicMaterialParameters = {
-          color: 0xffffff,
-          transparent: true,
-          opacity: Math.min(0.96, Math.max(0.72, kp.alpha || 0.9)),
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
-        }
-        if (tEmi) opts.map = tEmi
-        else if (tRgb) opts.map = tRgb
-        return new THREE.MeshBasicMaterial(opts)
-      }
-
-      if (matKind === 'film') {
-        const opts: THREE.MeshPhysicalMaterialParameters = {
-          color: 0xf0f5fa,
-          transparent: true,
-          opacity: Math.min(0.55, Math.max(0.32, kp.alpha || 0.42)),
-          roughness: 0.14,
-          metalness: 0.0,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.1,
-          envMapIntensity: 1.5,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        }
-        if (tRgb) opts.map = tRgb
-        if (tNrm) {
-          opts.normalMap = tNrm
-          opts.normalScale = new THREE.Vector2(0.4, 0.4)
-        }
-        return new THREE.MeshPhysicalMaterial(opts)
-      }
-
-      if (matKind === 'glass' || matKind === 'ice' || matKind === 'liquid') {
-        const isIce = matKind === 'ice'
-        const isLiq = matKind === 'liquid'
-        const opts: THREE.MeshPhysicalMaterialParameters = {
-          color: isIce ? 0xeaf6ff : isLiq ? 0xdcf4ff : 0xffffff,
-          transmission: isIce ? 0.72 : isLiq ? 0.9 : Math.max(0.84, kp.transmission || 0.88),
-          ior: kp.ior || (isIce ? 1.31 : isLiq ? 1.333 : 1.52),
-          thickness: isIce ? 0.055 : 0.024,
-          roughness: isIce ? 0.2 : Math.max(0.02, Math.min(0.18, kp.roughness ?? 0.05)),
-          metalness: 0.0,
-          clearcoat: 1.0,
-          clearcoatRoughness: isIce ? 0.14 : 0.025,
-          envMapIntensity: 1.85,
-          attenuationColor: new THREE.Color(isIce ? 0xc4e6ff : isLiq ? 0x56b4e6 : 0xf4faf8),
-          attenuationDistance: isIce ? 0.35 : 0.72,
-          transparent: true,
-          opacity: 1.0,
-          side: THREE.DoubleSide,
-        }
-        if (tRgb && !isLiq) opts.map = tRgb
-        if (tNrm) {
-          opts.normalMap = tNrm
-          opts.normalScale = new THREE.Vector2(0.4, 0.4)
-        }
-        if (tTr) opts.transmissionMap = tTr
-        return new THREE.MeshPhysicalMaterial(opts)
-      }
-
-      // Authentic Blender Cycles PBR (exact glTF spec: roughness=1, metalness=1 when orm.webp is bound)
-      const glossy = (kp.roughness ?? 0.5) < 0.24
-      const opts: THREE.MeshPhysicalMaterialParameters = {
-        color: 0xffffff,
-        roughness: 0.52,
-        metalness: 0.08,
-        clearcoat: glossy ? 0.26 : 0.04,
-        clearcoatRoughness: glossy ? 0.14 : 0.35,
-        envMapIntensity: 1.18,
-        side: THREE.DoubleSide,
-      }
-      if (tRgb) opts.map = tRgb
-      if (tOrm) {
-        opts.roughnessMap = tOrm
-        opts.metalnessMap = tOrm
-        opts.aoMap = tOrm
-        opts.aoMapIntensity = 0.52
-        opts.roughness = 1.0
-        opts.metalness = 1.0
-      }
-      if (tNrm) {
-        opts.normalMap = tNrm
-        opts.normalScale = new THREE.Vector2(0.85, 0.85)
-      }
-      if (tEmi) {
-        opts.emissive = new THREE.Color(0xffffff)
-        opts.emissiveMap = tEmi
-        opts.emissiveIntensity = Math.max(1.5, (meta?.es || kp.emissive_scale || 0.6) * 2.4)
-      }
-      return new THREE.MeshPhysicalMaterial(opts)
+function decodeWebpSlice(
+  raw: ArrayBuffer,
+  baseOff: number,
+  range: [number, number] | undefined,
+  srgb: boolean,
+): Promise<THREE.Texture | null> {
+  if (!range) return Promise.resolve(null)
+  const blob = new Blob([new Uint8Array(raw, baseOff + range[0], range[1])], { type: 'image/webp' })
+  const url = URL.createObjectURL(blob)
+  return new Promise(resolve => {
+    const img = new Image()
+    img.onload = () => {
+      URL.revokeObjectURL(url)
+      const t = new THREE.Texture(img)
+      // glTF standard UV origin is top-left (trimesh flips v -> 1-v during GLB export)
+      t.flipY = false
+      t.wrapS = THREE.ClampToEdgeWrapping
+      t.wrapT = THREE.ClampToEdgeWrapping
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      t.anisotropy = 8
+      t.needsUpdate = true
+      resolve(t)
     }
-    matPromiseCache.set(cacheKey, build())
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    img.src = url
+  })
+}
+
+function buildCyclesMaterial(
+  drawKey: string,
+  matKind: string,
+  texs: {
+    rgb: THREE.Texture | null
+    orm: THREE.Texture | null
+    nrm: THREE.Texture | null
+    emi: THREE.Texture | null
+    tr: THREE.Texture | null
+  },
+): THREE.Material {
+  const meta = assetsManifestMap[drawKey]
+  const kp = meta?.k?.[matKind] ?? meta?.k?.opaque ?? {
+    transmission: 0,
+    roughness: 0.45,
+    ior: 1.5,
+    alpha: 1,
+    emissive_scale: 0,
   }
-  return matPromiseCache.get(cacheKey)!
+
+  if (matKind === 'flame') {
+    const opts: THREE.MeshBasicMaterialParameters = {
+      color: 0xffffff,
+      transparent: true,
+      opacity: Math.min(0.96, Math.max(0.72, kp.alpha || 0.9)),
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }
+    if (texs.emi) opts.map = texs.emi
+    else if (texs.rgb) opts.map = texs.rgb
+    return new THREE.MeshBasicMaterial(opts)
+  }
+
+  if (matKind === 'film') {
+    const opts: THREE.MeshPhysicalMaterialParameters = {
+      color: 0xf0f5fa,
+      transparent: true,
+      opacity: Math.min(0.55, Math.max(0.32, kp.alpha || 0.42)),
+      roughness: 0.14,
+      metalness: 0.0,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }
+    if (texs.rgb) opts.map = texs.rgb
+    if (texs.nrm) {
+      opts.normalMap = texs.nrm
+      opts.normalScale = new THREE.Vector2(0.4, 0.4)
+    }
+    return new THREE.MeshPhysicalMaterial(opts)
+  }
+
+  if (matKind === 'glass' || matKind === 'ice' || matKind === 'liquid') {
+    const isIce = matKind === 'ice'
+    const isLiq = matKind === 'liquid'
+    const opts: THREE.MeshPhysicalMaterialParameters = {
+      color: isIce ? 0xeaf6ff : isLiq ? 0xdcf4ff : 0xffffff,
+      transmission: isIce ? 0.72 : isLiq ? 0.9 : Math.max(0.84, kp.transmission || 0.88),
+      ior: kp.ior || (isIce ? 1.31 : isLiq ? 1.333 : 1.52),
+      thickness: isIce ? 0.055 : 0.024,
+      roughness: isIce ? 0.2 : Math.max(0.02, Math.min(0.18, kp.roughness ?? 0.05)),
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: isIce ? 0.14 : 0.025,
+      envMapIntensity: 1.85,
+      attenuationColor: new THREE.Color(isIce ? 0xc4e6ff : isLiq ? 0x56b4e6 : 0xf4faf8),
+      attenuationDistance: isIce ? 0.35 : 0.72,
+      transparent: true,
+      opacity: 1.0,
+      side: THREE.DoubleSide,
+    }
+    if (texs.rgb && !isLiq) opts.map = texs.rgb
+    if (texs.nrm) {
+      opts.normalMap = texs.nrm
+      opts.normalScale = new THREE.Vector2(0.4, 0.4)
+    }
+    if (texs.tr) opts.transmissionMap = texs.tr
+    return new THREE.MeshPhysicalMaterial(opts)
+  }
+
+  const glossy = (kp.roughness ?? 0.5) < 0.24
+  const opts: THREE.MeshPhysicalMaterialParameters = {
+    color: 0xffffff,
+    roughness: 0.52,
+    metalness: 0.08,
+    clearcoat: glossy ? 0.26 : 0.04,
+    clearcoatRoughness: glossy ? 0.14 : 0.35,
+    envMapIntensity: 1.18,
+    side: THREE.DoubleSide,
+  }
+  if (texs.rgb) opts.map = texs.rgb
+  if (texs.orm) {
+    opts.roughnessMap = texs.orm
+    opts.metalnessMap = texs.orm
+    opts.aoMap = texs.orm
+    opts.aoMapIntensity = 0.52
+    opts.roughness = 1.0
+    opts.metalness = 1.0
+  }
+  if (texs.nrm) {
+    opts.normalMap = texs.nrm
+    opts.normalScale = new THREE.Vector2(0.85, 0.85)
+  }
+  if (texs.emi) {
+    opts.emissive = new THREE.Color(0xffffff)
+    opts.emissiveMap = texs.emi
+    opts.emissiveIntensity = Math.max(1.5, (meta?.es || kp.emissive_scale || 0.6) * 2.4)
+  }
+  return new THREE.MeshPhysicalMaterial(opts)
 }
 
 function inferNodeKind(obj: THREE.Object3D): string {
@@ -255,36 +276,51 @@ function inferNodeKind(obj: THREE.Object3D): string {
 
 export async function loadCyclesAssetGroup(drawKey: string, onTexLoad?: () => void): Promise<THREE.Group> {
   await loadAssetsManifest()
-  if (!glbProtoCache.has(drawKey)) {
-    const p = gltfLoader.loadAsync(`${PLAY_BASE}/glb/${drawKey}.glb`).then(async gltf => {
+  if (!pkgProtoCache.has(drawKey)) {
+    const p = (async () => {
+      const resp = await fetch(`${PLAY_BASE}/pkg/${drawKey}.pkg`)
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} for pkg/${drawKey}.pkg`)
+      const raw = await resp.arrayBuffer()
+      const view = new DataView(raw)
+      const hdrLen = view.getUint32(0, true)
+      const hdr = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(raw, 4, hdrLen))) as PkgHeader
+      const baseOff = 4 + hdrLen
+      const glbBuf = raw.slice(baseOff + hdr.glb[0], baseOff + hdr.glb[0] + hdr.glb[1])
+
+      // Decode meshopt GLB + all embedded 512px WebP PBR textures in parallel from ONE HTTP request!
+      const [gltf, rgb, orm, nrm, emi, tr] = await Promise.all([
+        gltfLoader.parseAsync(glbBuf, ''),
+        decodeWebpSlice(raw, baseOff, hdr.rgb, true),
+        decodeWebpSlice(raw, baseOff, hdr.orm, false),
+        decodeWebpSlice(raw, baseOff, hdr.nrm, false),
+        decodeWebpSlice(raw, baseOff, hdr.emi, true),
+        decodeWebpSlice(raw, baseOff, hdr.tr, false),
+      ])
+
+      const texs = { rgb, orm, nrm, emi, tr }
       const root = new THREE.Group()
       root.add(gltf.scene)
-      const meshes: Array<{ mesh: THREE.Mesh; kind: string }> = []
+      const matByKind = new Map<string, THREE.Material>()
+
       root.traverse(obj => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh
-          meshes.push({ mesh, kind: inferNodeKind(mesh) })
+          const kind = inferNodeKind(mesh)
+          if (!matByKind.has(kind)) {
+            matByKind.set(kind, buildCyclesMaterial(drawKey, kind, texs))
+          }
+          mesh.material = matByKind.get(kind)!
+          const isTrans = kind === 'glass' || kind === 'ice' || kind === 'liquid' || kind === 'film' || kind === 'flame'
+          mesh.castShadow = !isTrans
+          mesh.receiveShadow = true
+          mesh.userData.matKind = kind
         }
       })
-      const uniqueKinds = [...new Set(meshes.map(m => m.kind))]
-      const mats = new Map<string, THREE.Material>()
-      await Promise.all(
-        uniqueKinds.map(async kind => {
-          mats.set(kind, await getCyclesMaterialAsync(drawKey, kind))
-        }),
-      )
-      for (const { mesh, kind } of meshes) {
-        mesh.material = mats.get(kind)!
-        const isTrans = kind === 'glass' || kind === 'ice' || kind === 'liquid' || kind === 'film' || kind === 'flame'
-        mesh.castShadow = !isTrans
-        mesh.receiveShadow = true
-        mesh.userData.matKind = kind
-      }
       return root
-    })
-    glbProtoCache.set(drawKey, p)
+    })()
+    pkgProtoCache.set(drawKey, p)
   }
-  const proto = await glbProtoCache.get(drawKey)!
+  const proto = await pkgProtoCache.get(drawKey)!
   onTexLoad?.()
   return proto.clone(true)
 }
