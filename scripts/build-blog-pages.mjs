@@ -108,6 +108,14 @@ const pages = [
       body: figureBody(essay, id),
     }))),
   ]),
+  {
+    route: '/blog/tease/play/',
+    title: 'Human-Play Studio · TEASE · Zekun Wang',
+    description: 'Play 25 curated 3D TEASE benchmark tables live in your browser: non-typical physical tool use, 3D fluid buoyancy, thermal melting, and 42 cm reach-lash causal chains.',
+    image: essayCard('tease', 'studio'),
+    imageAlt: 'TEASE 3D Human-Play Studio interactive workbench preview.',
+    body: `<h1>TEASE · 3D Human-Play Studio</h1><p>Interactive WebGL preview of TEASE (under active development). Enable JavaScript to play 25 curated single-step and multi-step 3D physics tables directly in your browser, or read the <a href="/blog/tease/">TEASE introduction</a>.</p>`,
+  },
 ]
 
 for (const page of pages) {

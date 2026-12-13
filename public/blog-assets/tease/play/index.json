@@ -1,0 +1,531 @@
+{
+  "version": "tease_v3_web_preview",
+  "full_benchmark_stats": {
+    "total_tables": 455,
+    "by_split": {
+      "sandbox": 5,
+      "atom": 240,
+      "composite/k2": 30,
+      "composite/k3": 30,
+      "composite/k4": 30,
+      "composite/k5": 30,
+      "composite/k6": 30,
+      "composite/k7": 30,
+      "composite/k8": 30
+    },
+    "by_subtype": {
+      "sandbox": 5,
+      "standard": 190,
+      "negative": 120,
+      "craft_use": 61,
+      "reach_lash": 79
+    },
+    "n_negative_tables": 120,
+    "n_stream_slots": 320,
+    "distinct_tools_used": 207,
+    "distinct_solution_tools": 198,
+    "distinct_lures_used": 96,
+    "distinct_mechanisms_used": 45,
+    "distinct_composite_sequences": 175,
+    "total_catalog_assets": 391
+  },
+  "playable_count": 25,
+  "scenes": [
+    {
+      "scene_id": "slice/all_physics",
+      "slug": "slice__all_physics",
+      "split": "sandbox",
+      "subtype": "sandbox",
+      "family": "all_physics",
+      "k_steps": 4,
+      "is_negative": false,
+      "atoms": [
+        "poke",
+        "pound",
+        "cut",
+        "contain"
+      ],
+      "title_en": "All-Physics Workbench",
+      "title_zh": "5. 全物理联动综合测试台",
+      "goal_en": "Interactive Physics Sandbox: shatter glass, pry nailed lid, trim bamboo branches & poke ball, melt wax seals, and test soft/plastic lures.",
+      "goal_zh": "在同一张实验台上同时体验：活水舀倒浮木塞、砍刀修竹穿管顶球、羊角锤击碎 Voronoi 玻璃箱！",
+      "hand_max_z": 0.62,
+      "bytes_gz": 9855
+    },
+    {
+      "scene_id": "slice/fluid_lab",
+      "slug": "slice__fluid_lab",
+      "split": "sandbox",
+      "subtype": "sandbox",
+      "family": "fluid_lab",
+      "k_steps": 2,
+      "is_negative": false,
+      "atoms": [
+        "contain"
+      ],
+      "title_en": "3D Fluid & Buoyancy Lab",
+      "title_zh": "1. 实时活水流体 & 浮力实验室",
+      "goal_en": "Test the perforated sieve (water leaks out), then use the watertight ceramic mug to scoop water and float the cork out of [A] Buoyancy Cylinder or wet [B] Dry Mortar Tray.",
+      "goal_zh": "先试试多孔滤水盆（水会从底孔漏光），再用陶瓷杯从活水槽舀水倒入透明浮力筒将软木塞托浮至筒口，或倒入干砂浆盘观察浸湿！",
+      "hand_max_z": 0.62,
+      "bytes_gz": 8817
+    },
+    {
+      "scene_id": "slice/hook_and_lash",
+      "slug": "slice__hook_and_lash",
+      "split": "sandbox",
+      "subtype": "sandbox",
+      "family": "hook_and_lash",
+      "k_steps": 3,
+      "is_negative": false,
+      "atoms": [
+        "tie",
+        "hook"
+      ],
+      "title_en": "42 cm Reach-Lash Studio",
+      "title_zh": "4. 低缝平勾 & 42cm 限高捆绑延长",
+      "goal_en": "Under the strict 42 cm gripper ceiling, bind the short hook and dowel with cord to knock the target off [A] High Shelf, and hook the suitcase out from [B] Under-Bed Gap.",
+      "goal_zh": "短铜钩（32cm）可直接平放探入床底拖出皮箱，但在42cm手高限制下够不到76cm高架；用麻绳把短铜钩与短橡木杆捆绑延长至58cm再勾高架！",
+      "hand_max_z": 0.42,
+      "bytes_gz": 2860
+    },
+    {
+      "scene_id": "atom/contain/00_S",
+      "slug": "atom__contain__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "contain",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "contain"
+      ],
+      "title_en": "Contain · Non-Typical",
+      "title_zh": "透明浮力玻璃筒 · 非典型单步 #01",
+      "goal_en": "Pour water into [A] Buoyancy Cylinder so Archimedes buoyancy floats the cork up to the rim (Select None if no physically valid solution exists.)",
+      "goal_zh": "使【A】透明浮力玻璃筒内的软木塞浮升至筒口（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 8433
+    },
+    {
+      "scene_id": "atom/contain/00_N",
+      "slug": "atom__contain__00_N",
+      "split": "atom",
+      "subtype": "negative",
+      "family": "contain",
+      "k_steps": 1,
+      "is_negative": true,
+      "atoms": [
+        "contain"
+      ],
+      "title_en": "Contain · Unsolvable (None)",
+      "title_zh": "紫铜底座浮力玻璃筒 · 无解判别 #01",
+      "goal_en": "Pour water into [A] Copper-Base Float Tube to float its cork or soak its dry bed (Select None if no physically valid solution exists.)",
+      "goal_zh": "使【A】紫铜底座浮力玻璃筒内的软木塞浮升至筒口（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 8446
+    },
+    {
+      "scene_id": "atom/pound/00_S",
+      "slug": "atom__pound__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "pound",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "pound"
+      ],
+      "title_en": "Pound · Non-Typical",
+      "title_zh": "红陶封印罐 · 非典型单步 #01",
+      "goal_en": "Shatter [A] Terracotta Clay Urn to retrieve the target inside (Select None if no physically valid solution exists.)",
+      "goal_zh": "取出【A】红陶封印罐内部的目标物品（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 3005
+    },
+    {
+      "scene_id": "atom/pound/01_N",
+      "slug": "atom__pound__01_N",
+      "split": "atom",
+      "subtype": "negative",
+      "family": "pound",
+      "k_steps": 1,
+      "is_negative": true,
+      "atoms": [
+        "pound"
+      ],
+      "title_en": "Pound · Unsolvable (None)",
+      "title_zh": "铸铁水晶灯笼罩 · 无解判别 #02",
+      "goal_en": "Retrieve the target inside [A] Crystal Dome Lantern (Select None if no physically valid solution exists.)",
+      "goal_zh": "取出【A】铸铁水晶灯笼罩内部的目标物品（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2973
+    },
+    {
+      "scene_id": "atom/pry/00_S",
+      "slug": "atom__pry__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "pry",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "pry"
+      ],
+      "title_en": "Pry · Non-Typical",
+      "title_zh": "紧扣复古圆铁罐 · 非典型单步 #01",
+      "goal_en": "Open [A] Jammed Vintage Tin Canister and release its contents (Select None if no physically valid solution exists.)",
+      "goal_zh": "打开【A】紧扣复古圆铁罐并取出内部物品（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2722
+    },
+    {
+      "scene_id": "atom/cut_strap/00_S",
+      "slug": "atom__cut_strap__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "cut_strap",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "cut_strap"
+      ],
+      "title_en": "Cut · Non-Typical",
+      "title_zh": "扎绳帆布邮袋 · 非典型单步 #01",
+      "goal_en": "Open [A] Cinch-Tied Canvas Mail Sack and release its contents (Select None if no physically valid solution exists.)",
+      "goal_zh": "解除【A】扎绳帆布邮袋的束缚并打开盖口（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2709
+    },
+    {
+      "scene_id": "atom/heat/00_S",
+      "slug": "atom__heat__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "heat",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "heat"
+      ],
+      "title_en": "Heat · Non-Typical",
+      "title_zh": "封蜡胡桃木盒 · 非典型单步 #01",
+      "goal_en": "Melt the thermal seal on [A] Wax-Sealed Chest to open it (Select None if no physically valid solution exists.)",
+      "goal_zh": "解除【A】封蜡胡桃木盒的封蜡/坚冰以释放内部目标（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2832
+    },
+    {
+      "scene_id": "atom/poke_direct/00_S",
+      "slug": "atom__poke_direct__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "poke_direct",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "poke_direct"
+      ],
+      "title_en": "Poke · Non-Typical",
+      "title_zh": "透明直通圆管 · 非典型单步 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Transparent Pipe (Select None if no physically valid solution exists.)",
+      "goal_zh": "将【A】透明直通圆管中央的目标球顶出管外（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2473
+    },
+    {
+      "scene_id": "atom/hook_low/00_S",
+      "slug": "atom__hook_low__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "hook_low",
+      "k_steps": 1,
+      "is_negative": false,
+      "atoms": [
+        "hook_low"
+      ],
+      "title_en": "Hook · Non-Typical",
+      "title_zh": "低矮床底 + 皮箱 · 非典型单步 #01",
+      "goal_en": "Hook and pull the hidden tray out from under [A] Under-Bed Suitcase (Select None if no physically valid solution exists.)",
+      "goal_zh": "从低矮缝隙【A】低矮床底 + 皮箱深处拖出目标物（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2541
+    },
+    {
+      "scene_id": "atom/tie_hook_high/00_S",
+      "slug": "atom__tie_hook_high__00_S",
+      "split": "atom",
+      "subtype": "standard",
+      "family": "tie_hook_high",
+      "k_steps": 2,
+      "is_negative": false,
+      "atoms": [
+        "tie_hook_high"
+      ],
+      "title_en": "Tie & Reach · Non-Typical",
+      "title_zh": "高脚铜柱展台 · 非典型单步 #01",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 74cm High Tower (Select None if no physically valid solution exists.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】高脚铜柱展台顶部的目标盒取落桌面（若桌面无可行物理方案，请点击「无解 none()」）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 2687
+    },
+    {
+      "scene_id": "composite/k2/000",
+      "slug": "composite__k2__000",
+      "split": "composite/k2",
+      "subtype": "craft_use",
+      "family": "k2",
+      "k_steps": 2,
+      "is_negative": false,
+      "atoms": [
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=2 Craft-Use Chain #01",
+      "title_zh": "K2 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Sight-Window Copper Pipe (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】视窗紫铜直通管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 2906
+    },
+    {
+      "scene_id": "composite/k2/010",
+      "slug": "composite__k2__010",
+      "split": "composite/k2",
+      "subtype": "reach_lash",
+      "family": "k2",
+      "k_steps": 2,
+      "is_negative": false,
+      "atoms": [
+        "tie",
+        "hook"
+      ],
+      "title_en": "k=2 42 cm Reach-Lash Chain #11",
+      "title_zh": "K2 42cm限高捆绑因果链 #11",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 76cm High Shelf (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】高处货架顶部的目标盒取落桌面（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 2991
+    },
+    {
+      "scene_id": "composite/k2/020",
+      "slug": "composite__k2__020",
+      "split": "composite/k2",
+      "subtype": "standard",
+      "family": "k2",
+      "k_steps": 2,
+      "is_negative": false,
+      "atoms": [
+        "pound",
+        "contain"
+      ],
+      "title_en": "k=2 Causal Chain #21",
+      "title_zh": "K2 非典型嵌套因果链 #21",
+      "goal_en": "Pour water into [B] Copper-Base Float Tube so Archimedes buoyancy floats the cork up to the rim (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "使【B】紫铜底座浮力玻璃筒中的软木塞浮升至筒口（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 9419
+    },
+    {
+      "scene_id": "composite/k3/000",
+      "slug": "composite__k3__000",
+      "split": "composite/k3",
+      "subtype": "craft_use",
+      "family": "k3",
+      "k_steps": 3,
+      "is_negative": false,
+      "atoms": [
+        "pound",
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=3 Craft-Use Chain #01",
+      "title_zh": "K3 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Glass Lab Tube (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】玻璃实验直通管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 4071
+    },
+    {
+      "scene_id": "composite/k3/010",
+      "slug": "composite__k3__010",
+      "split": "composite/k3",
+      "subtype": "reach_lash",
+      "family": "k3",
+      "k_steps": 3,
+      "is_negative": false,
+      "atoms": [
+        "pry",
+        "tie",
+        "hook"
+      ],
+      "title_en": "k=3 42 cm Reach-Lash Chain #11",
+      "title_zh": "K3 42cm限高捆绑因果链 #11",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 75cm Iron Plant Stand (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】铸铁高脚圆花架顶部的目标盒取落桌面（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 3765
+    },
+    {
+      "scene_id": "composite/k4/000",
+      "slug": "composite__k4__000",
+      "split": "composite/k4",
+      "subtype": "craft_use",
+      "family": "k4",
+      "k_steps": 4,
+      "is_negative": false,
+      "atoms": [
+        "pry",
+        "heat",
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=4 Craft-Use Chain #01",
+      "title_zh": "K4 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Transparent Pipe (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】透明直通圆管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 4735
+    },
+    {
+      "scene_id": "composite/k4/010",
+      "slug": "composite__k4__010",
+      "split": "composite/k4",
+      "subtype": "reach_lash",
+      "family": "k4",
+      "k_steps": 4,
+      "is_negative": false,
+      "atoms": [
+        "pound",
+        "heat",
+        "tie",
+        "hook"
+      ],
+      "title_en": "k=4 42 cm Reach-Lash Chain #11",
+      "title_zh": "K4 42cm限高捆绑因果链 #11",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 74cm High Tower (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】高脚铜柱展台顶部的目标盒取落桌面（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 4999
+    },
+    {
+      "scene_id": "composite/k5/000",
+      "slug": "composite__k5__000",
+      "split": "composite/k5",
+      "subtype": "craft_use",
+      "family": "k5",
+      "k_steps": 5,
+      "is_negative": false,
+      "atoms": [
+        "heat",
+        "pry",
+        "pound",
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=5 Craft-Use Chain #01",
+      "title_zh": "K5 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Sight-Window Copper Pipe (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】视窗紫铜直通管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 5830
+    },
+    {
+      "scene_id": "composite/k6/000",
+      "slug": "composite__k6__000",
+      "split": "composite/k6",
+      "subtype": "craft_use",
+      "family": "k6",
+      "k_steps": 6,
+      "is_negative": false,
+      "atoms": [
+        "pound",
+        "contain",
+        "heat",
+        "pry",
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=6 Craft-Use Chain #01",
+      "title_zh": "K6 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Transparent Pipe (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】透明直通圆管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 12461
+    },
+    {
+      "scene_id": "composite/k7/000",
+      "slug": "composite__k7__000",
+      "split": "composite/k7",
+      "subtype": "craft_use",
+      "family": "k7",
+      "k_steps": 7,
+      "is_negative": false,
+      "atoms": [
+        "hook_low",
+        "heat",
+        "pound",
+        "pry",
+        "contain",
+        "cut",
+        "poke"
+      ],
+      "title_en": "k=7 Craft-Use Chain #01",
+      "title_zh": "K7 修枝穿管因果链 #01",
+      "goal_en": "Push the trapped sphere all the way out of [A] Glass Lab Tube (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "将【A】玻璃实验直通管中央的目标球顶出管外（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.62,
+      "bytes_gz": 13019
+    },
+    {
+      "scene_id": "composite/k8/000",
+      "slug": "composite__k8__000",
+      "split": "composite/k8",
+      "subtype": "reach_lash",
+      "family": "k8",
+      "k_steps": 8,
+      "is_negative": false,
+      "atoms": [
+        "hook_low",
+        "pry",
+        "cut_strap",
+        "contain",
+        "heat",
+        "pound",
+        "tie",
+        "hook"
+      ],
+      "title_en": "k=8 42 cm Reach-Lash Chain #01",
+      "title_zh": "K8 42cm限高捆绑因果链 #01",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 76cm High Shelf (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】高处货架顶部的目标盒取落桌面（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 13710
+    },
+    {
+      "scene_id": "composite/k8/012",
+      "slug": "composite__k8__012",
+      "split": "composite/k8",
+      "subtype": "reach_lash",
+      "family": "k8",
+      "k_steps": 8,
+      "is_negative": false,
+      "atoms": [
+        "hook_low",
+        "cut_strap",
+        "contain",
+        "heat",
+        "pry",
+        "pound",
+        "tie",
+        "hook"
+      ],
+      "title_en": "k=8 42 cm Reach-Lash Chain #13",
+      "title_zh": "K8 42cm限高捆绑因果链 #13",
+      "goal_en": "Under the 42 cm gripper height limit, knock the target cube down from [A] 75cm Iron Plant Stand (Needed tools may be sealed inside other containers on the table.)",
+      "goal_zh": "在机械手 42cm 严限高下将【A】铸铁高脚圆花架顶部的目标盒取落桌面（部分工具可能封锁在桌面容器内部，请先设法开启容器取出）。",
+      "hand_max_z": 0.42,
+      "bytes_gz": 13830
+    }
+  ]
+}

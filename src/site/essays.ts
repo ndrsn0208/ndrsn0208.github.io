@@ -5,10 +5,10 @@ export const essays = [
   {
     id: 'tease',
     title: 'TEASE',
-    subtitle: 'A benchmark for test-time systematic generalization in embodied agents',
+    subtitle: 'Test-time physical reasoning and non-typical tool use in a live 3D workbench (under active development)',
     path: '/blog/tease/',
-    date: '2026-11-20',
-    month: 'November 2026',
+    date: '2026-12-13',
+    month: 'December 2026',
   },
   {
     id: 'composition',

@@ -26,6 +26,7 @@ const ScolPost = lazy(() => import('./blog/scol/ScolPost'))
 const DiffusionPost = lazy(() => import('./blog/diffusion/DiffusionPost'))
 const CompositionPost = lazy(() => import('./blog/composition/CompositionPost'))
 const TeasePost = lazy(() => import('./blog/tease/TeasePost'))
+const TeasePlayPage = lazy(() => import('./blog/tease/play/TeasePlayPage'))
 
 function PhotographyRedirect() {
   const { search } = useLocation()
@@ -70,6 +71,7 @@ createRoot(root).render(
         <Route path="/blog/test-time-compositional-generalization/figures/:figureId" element={page(<CompositionPost />)} />
         <Route path="/blog/tease" element={page(<TeasePost />)} />
         <Route path="/blog/tease/figures/:figureId" element={page(<TeasePost />)} />
+        <Route path="/blog/tease/play" element={<Suspense fallback={<div style={{ minHeight: '100svh', background: '#d7d4cd' }} />}><TeasePlayPage /></Suspense>} />
         <Route path="/still" element={<Suspense fallback={<div style={{ minHeight: '100svh', background: 'var(--still-screen, #000000)' }} />}><StillStudio /></Suspense>} />
         <Route path="/typography/*" element={<Suspense fallback={<div style={{ minHeight: '100svh', background: '#ffffff' }} />}><TypographyStudio /></Suspense>} />
         <Route path="/mobile/*" element={<Suspense fallback={<div style={{ minHeight: '100svh', background: '#ffffff' }} />}><MobileStudio /></Suspense>} />

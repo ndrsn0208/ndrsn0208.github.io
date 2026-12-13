@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import { getPublication } from '@/lib/publications'
 import { PublicationEntry } from '../../site/PublicationEntry'
 import BlogLayout, { useBlogMetadata } from '../BlogLayout'
@@ -87,8 +87,10 @@ function EssayContent({ essay, draw, figure }: {
         <div className="essay-actions">
           <nav className="essay-links" aria-label="The work behind this essay" hidden={essay.links.length === 0 || undefined}>
             {essay.links.map(link => (
-              <a className="site-text-link" key={link.href} href={link.href}
-                target={link.href.startsWith('#') ? undefined : '_blank'} rel={link.href.startsWith('#') ? undefined : 'noreferrer'}>{link.label}</a>
+              link.href.startsWith('/')
+                ? <Link className="site-text-link" key={link.href} to={link.href}>{link.label}</Link>
+                : <a className="site-text-link" key={link.href} href={link.href}
+                    target={link.href.startsWith('#') ? undefined : '_blank'} rel={link.href.startsWith('#') ? undefined : 'noreferrer'}>{link.label}</a>
             ))}
           </nav>
           <ArticleShare title={essay.name} subtitle={essay.headline} url={`${origin}${essay.path}`} />
