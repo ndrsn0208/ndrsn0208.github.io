@@ -28,7 +28,7 @@ export default function AdaptGate() {
   const { pathname } = useLocation()
   const [enabled, setEnabled] = useState(enabledHere)
   const pageKey = adaptationPageKey(pathname)
-  const supported = !/^\/(still|typography|mobile|designs)(\/|$)/.test(pathname)
+  const supported = !/^\/(still|typography|mobile|designs|blog\/tease\/play)(\/|$)/.test(pathname)
   // The invitation is spelled out where a page begins and ends. While reading, only its mark remains.
   const [reading, setReading] = useState(false)
 

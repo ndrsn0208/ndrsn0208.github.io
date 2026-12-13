@@ -102,6 +102,7 @@ export class TeaseWorkbench3D {
   private ropeGroup = new THREE.Group()
   private gantryBridge!: THREE.Mesh
   private gantryCarriage!: THREE.Mesh
+  private frontGantryBeam!: THREE.Mesh
   private pandaBodies = new Map<string, THREE.Group>()
   private pandaLoaded = false
 
@@ -185,7 +186,7 @@ export class TeaseWorkbench3D {
     this.controls.dampingFactor = 0.08
     this.controls.maxPolarAngle = Math.PI * 0.488
     this.controls.minDistance = 0.28
-    this.controls.maxDistance = 4.4
+    this.controls.maxDistance = 6.5
     this.controls.target.set(0.0, 0.1, -0.04)
     this.controls.addEventListener('change', () => this.touch(false))
 
@@ -298,13 +299,14 @@ export class TeaseWorkbench3D {
       }
     }
 
-    // Twin-rail brushed aluminum overhead gantry
+    // Twin-rail brushed aluminum overhead gantry (front beam auto-hides when elevated/portrait camera looks past it!)
     const railMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c9, roughness: 0.28, metalness: 0.85 })
     const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.42, metalness: 0.75 })
     for (const sz of [-0.88, 0.88]) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.04, 0.04), railMat)
       beam.position.set(0, GANTRY_Y, sz)
       this.scene.add(beam)
+      if (sz > 0) this.frontGantryBeam = beam
       for (const sx of [-1.26, 1.26]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, GANTRY_Y + 0.02, 16), darkMetal)
         post.position.set(sx, GANTRY_Y * 0.5, sz)
@@ -395,18 +397,41 @@ export class TeaseWorkbench3D {
     }
   }
 
-  private moveGantryOverhead(worldX: number, worldZ: number): void {
+  private moveGantryOverhead(worldX: number, worldZ: number, toolY?: number): void {
     const cx = Math.max(-1.05, Math.min(1.05, worldX))
-    const cz = Math.max(-0.68, Math.min(0.68, worldZ - 0.22))
-    const dx = cx - this.gantryBridge.position.x
-    const dz = cz - this.gantryCarriage.position.z
+    const cz = Math.max(-0.68, Math.min(0.68, worldZ - 0.16))
     this.gantryBridge.position.x = cx
     this.gantryCarriage.position.x = cx
     this.gantryCarriage.position.z = cz
-    // Shift parked Panda arm smoothly along overhead gantry so it visually accompanies the action!
-    for (const grp of this.pandaBodies.values()) {
-      grp.position.x += dx
-      grp.position.z += dz
+
+    if (!this.pandaLoaded || !this.manifest?.init_frame.panda) return
+    const ceilingY = this.manifest.hand_max_z
+    const wristY = typeof toolY === 'number'
+      ? Math.min(ceilingY, Math.max(0.11, toolY + 0.085))
+      : Math.min(ceilingY, 0.34)
+    const wrist = new THREE.Vector3(worldX, wristY, worldZ)
+    const shoulder = new THREE.Vector3(cx, GANTRY_Y - 0.08, cz)
+    const elbow = shoulder.clone().lerp(wrist, 0.48)
+    elbow.z -= 0.14
+    elbow.y += 0.06
+
+    const linkAnchors: Record<string, THREE.Vector3> = {
+      link0: shoulder,
+      link1: shoulder.clone().lerp(elbow, 0.18),
+      link2: shoulder.clone().lerp(elbow, 0.42),
+      link3: shoulder.clone().lerp(elbow, 0.76),
+      link4: elbow,
+      link5: elbow.clone().lerp(wrist, 0.45),
+      link6: elbow.clone().lerp(wrist, 0.78),
+      link7: wrist.clone().add(new THREE.Vector3(0, 0.055, 0)),
+      hand: wrist.clone().add(new THREE.Vector3(0, 0.02, 0)),
+      left_finger: wrist.clone().add(new THREE.Vector3(-0.028, -0.025, 0)),
+      right_finger: wrist.clone().add(new THREE.Vector3(0.028, -0.025, 0)),
+    }
+    for (const [lname, targetPos] of Object.entries(linkAnchors)) {
+      const grp = this.pandaBodies.get(lname)
+      if (!grp) continue
+      grp.position.lerp(targetPos, 0.55)
     }
   }
 
@@ -469,16 +494,39 @@ export class TeaseWorkbench3D {
 
   public setCameraPreset(preset: 'default' | 'top' | 'front'): void {
     if (!this.manifest) return
+    const aspect = Math.max(0.35, this.camera.aspect)
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov)
+    const hHalfTan = Math.tan(vFovRad / 2) * aspect
+    // Compute exact horizontal fit distance for portrait phones/tablets so ALL objects stay cleanly inside view!
+    const isPortrait = aspect < 1.05
+    const fitDist = isPortrait ? Math.min(5.2, Math.max(2.6, (1.16 / hHalfTan) * 1.08)) : 1.95
+    if (this.frontGantryBeam) this.frontGantryBeam.visible = !isPortrait && preset !== 'top'
+
     if (preset === 'top') {
-      this.camera.position.set(0.0, 2.05, 0.35)
+      const y = isPortrait ? Math.max(2.6, fitDist * 0.96) : 2.05
+      this.camera.position.set(0.0, y, isPortrait ? 0.55 : 0.35)
       this.controls.target.set(0.0, 0.05, -0.02)
     } else if (preset === 'front') {
-      this.camera.position.set(0.0, 0.62, 1.55)
-      this.controls.target.set(0.0, 0.14, -0.02)
+      const z = isPortrait ? Math.max(2.3, fitDist * 0.95) : 1.55
+      this.camera.position.set(0.0, isPortrait ? 1.15 : 0.62, z)
+      this.controls.target.set(0.0, 0.12, -0.02)
     } else {
       const c = this.manifest.camera
-      mjToThreePos(c.pos, this.camera.position)
-      mjToThreePos(c.target, this.controls.target)
+      const basePos = mjToThreePos(c.pos)
+      const baseTarget = mjToThreePos(c.target)
+      if (isPortrait) {
+        // Elevated ~46° three-quarter studio view that frames all objects cleanly & keeps the overhead gantry out of the sky
+        const elev = THREE.MathUtils.degToRad(46)
+        this.controls.target.set(0.0, 0.04, 0.02)
+        this.camera.position.set(
+          0.0,
+          this.controls.target.y + Math.sin(elev) * fitDist,
+          this.controls.target.z + Math.cos(elev) * fitDist,
+        )
+      } else {
+        this.camera.position.copy(basePos)
+        this.controls.target.copy(baseTarget)
+      }
     }
     this.controls.update()
     this.touch(false)
@@ -631,6 +679,7 @@ export class TeaseWorkbench3D {
         envMapIntensity: 2.1,
       })
       const wMesh = new THREE.Mesh(geo, wMat)
+      wMesh.userData.isWaterMesh = true
       wMesh.renderOrder = 2
       const h = vinfo.fill_z || 0
       wMesh.visible = h > 0.006 && vinfo.count >= 6
@@ -1004,7 +1053,7 @@ export class TeaseWorkbench3D {
       const e = easeInOut(u)
       tGrp.position.lerpVectors(p0, hover, e)
       tGrp.quaternion.slerpQuaternions(q0, qWind, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
     await this.animateDuration(150, u => {
@@ -1042,7 +1091,7 @@ export class TeaseWorkbench3D {
       const e = easeInOut(u)
       tGrp.position.lerpVectors(hit, p0, e)
       tGrp.quaternion.slerpQuaternions(qStrike, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1091,7 +1140,7 @@ export class TeaseWorkbench3D {
       const e = easeInOut(u)
       tGrp.position.lerpVectors(p0, seam, e)
       tGrp.quaternion.slerpQuaternions(q0, qEngage, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1125,7 +1174,7 @@ export class TeaseWorkbench3D {
       const e = easeInOut(u)
       tGrp.position.lerpVectors(tGrp.position, p0, e)
       tGrp.quaternion.slerpQuaternions(qLever, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1167,7 +1216,7 @@ export class TeaseWorkbench3D {
 
     await this.animateDuration(300, u => {
       tGrp.position.lerpVectors(p0, left, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
     await this.animateDuration(260, u => {
@@ -1211,7 +1260,7 @@ export class TeaseWorkbench3D {
     await this.animateDuration(280, u => {
       tGrp.position.lerpVectors(right, p0, easeInOut(u))
       tGrp.quaternion.copy(q0)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1252,7 +1301,7 @@ export class TeaseWorkbench3D {
     const near = dstGrp.position.clone().add(new THREE.Vector3(0.03, 0.14, 0.08))
     await this.animateDuration(320, u => {
       tGrp.position.lerpVectors(p0, near, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1286,7 +1335,7 @@ export class TeaseWorkbench3D {
 
     await this.animateDuration(300, u => {
       tGrp.position.lerpVectors(near, p0, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1334,7 +1383,7 @@ export class TeaseWorkbench3D {
     // 1. Dip into water basin
     await this.animateDuration(320, u => {
       tGrp.position.lerpVectors(p0, dip, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1360,7 +1409,7 @@ export class TeaseWorkbench3D {
     // 3. Carry to receiver & tilt to pour
     await this.animateDuration(360, u => {
       tGrp.position.lerpVectors(lift, overDst, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1423,7 +1472,7 @@ export class TeaseWorkbench3D {
       const e = easeInOut(u)
       tGrp.position.lerpVectors(overDst, p0, e)
       tGrp.quaternion.slerpQuaternions(qPour, q0, e)
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1469,7 +1518,7 @@ export class TeaseWorkbench3D {
     await this.animateDuration(320, u => {
       tGrp.position.lerpVectors(p0, entry, easeInOut(u))
       tGrp.quaternion.slerpQuaternions(q0, dstGrp.quaternion, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1494,7 +1543,7 @@ export class TeaseWorkbench3D {
     await this.animateDuration(320, u => {
       tGrp.position.lerpVectors(endPos, p0, easeInOut(u))
       tGrp.quaternion.slerpQuaternions(dstGrp.quaternion, q0, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
 
@@ -1557,7 +1606,7 @@ export class TeaseWorkbench3D {
       tGrp.position.copy(pos)
       if (partnerGrp && partnerOffset) partnerGrp.position.copy(pos).add(partnerOffset)
       if (lash && ropeOffset) lash.ropeMesh.position.copy(pos).add(ropeOffset)
-      this.moveGantryOverhead(pos.x, pos.z)
+      this.moveGantryOverhead(pos.x, pos.z, pos.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     }
 
@@ -1828,7 +1877,11 @@ export class TeaseWorkbench3D {
     this.inspCam.updateProjectionMatrix()
 
     while (this.inspRoot.children.length) this.inspRoot.remove(this.inspRoot.children[0])
+    this.inspRoot.position.set(0, 0, 0)
+    this.inspRoot.rotation.set(0, 0, 0)
+    this.inspRoot.scale.setScalar(1)
 
+    const inner = new THREE.Group()
     const bnames = this.asmBodyList.get(asmId) ?? []
     const rootPos = this.bodyInitPos.get(`${asmId}__body`) ?? new THREE.Vector3()
     for (const bname of bnames) {
@@ -1836,18 +1889,30 @@ export class TeaseWorkbench3D {
       const meta = this.bodyMetaMap.get(bname)
       if (!src || !meta || meta.detachable_role === 'shard') continue
       const clone = src.clone(true)
+      // Remove internal water-volume helper meshes so Box3 fits the true object geometry tightly!
+      for (let ci = clone.children.length - 1; ci >= 0; ci--) {
+        if (clone.children[ci].userData?.isWaterMesh) clone.remove(clone.children[ci])
+      }
       clone.visible = true
       clone.scale.setScalar(1)
       clone.position.sub(rootPos)
-      this.inspRoot.add(clone)
+      inner.add(clone)
     }
 
-    const box = new THREE.Box3().setFromObject(this.inspRoot)
+    const box = new THREE.Box3().setFromObject(inner)
     const center = box.getCenter(new THREE.Vector3())
     const sphere = box.getBoundingSphere(new THREE.Sphere())
-    this.inspRoot.position.sub(center)
-    const dist = Math.max(0.22, sphere.radius * 2.65)
-    this.inspCam.position.set(dist * 0.72, dist * 0.45, dist * 0.85)
+    inner.position.sub(center)
+    // Normalize every inspected asset to radius=0.52m so tiny and large objects alike fill ~65% of the studio frame!
+    const normScale = sphere.radius > 1e-4 ? 0.52 / sphere.radius : 1
+    const holder = new THREE.Group()
+    holder.scale.setScalar(normScale)
+    holder.add(inner)
+    this.inspRoot.add(holder)
+
+    const asp = Math.max(0.5, this.inspCam.aspect)
+    const zoom = asp < 1.0 ? Math.min(1.45, 1.05 / asp) : 1.0
+    this.inspCam.position.set(0.82 * zoom, 0.54 * zoom, 1.24 * zoom)
     this.inspCtrl.target.set(0, 0, 0)
     this.inspCtrl.update()
     this.inspSpinUntilMs = performance.now() + 14000
@@ -1954,6 +2019,9 @@ export class TeaseWorkbench3D {
       if (this.shadowDirty || hasMotion || this.busy) {
         this.renderer.shadowMap.needsUpdate = true
         this.shadowDirty = false
+      }
+      if (this.frontGantryBeam) {
+        this.frontGantryBeam.visible = this.camera.aspect >= 1.05 && this.camera.position.y < 1.05 && this.camera.position.z < 1.95
       }
       this.renderer.render(this.scene, this.camera)
       this.renderDirty = false

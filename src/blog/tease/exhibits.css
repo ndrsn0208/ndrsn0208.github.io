@@ -1,4 +1,4 @@
-/* TEASE intro exhibits — adheres strictly to ndrsn0208.github.io Geist + white/black + #0071e3 + hairline language. */
+/* TEASE intro exhibits — Geist + white/black + #0071e3 + hairline language, polished for desktop & mobile. */
 
 /* Emblem on the Blogs index (8 physical affordance primitives) */
 .essay-figure-moves {
@@ -13,24 +13,24 @@
   border: 1px solid var(--site-rule);
   background: transparent;
 }
-.tease-square[data-kind="step"] {
-  background: var(--site-ink);
-  border-color: var(--site-ink);
+.tease-square[data-kind="step"] { background: var(--site-ink); border-color: var(--site-ink); }
+.tease-square[data-kind="goal"] { background: var(--site-accent); border-color: var(--site-accent); }
+.tease-square[data-kind="nothing"] { background: color-mix(in srgb, var(--site-ink) 16%, transparent); border-color: transparent; }
+
+/* Make TEASE exhibit tabs smoothly scrollable on mobile phones */
+.essay[data-essay="tease"] .exhibit-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-left: 14px;
+  margin-left: -14px;
+  -webkit-overflow-scrolling: touch;
 }
-.tease-square[data-kind="goal"] {
-  background: var(--site-accent);
-  border-color: var(--site-accent);
-}
-.tease-square[data-kind="nothing"] {
-  background: color-mix(in srgb, var(--site-ink) 16%, transparent);
-  border-color: transparent;
-}
+.essay[data-essay="tease"] .exhibit-tabs::-webkit-scrollbar { display: none; }
+.essay[data-essay="tease"] .exhibit-tabs button { flex: none; white-space: nowrap; }
 
 /* Lead Studio Showcase */
-.tease-studio {
-  display: grid;
-  gap: 16px;
-}
+.tease-studio { display: grid; gap: 16px; }
 
 .tease-status-banner {
   display: inline-flex;
@@ -38,22 +38,22 @@
   align-items: center;
   gap: 8px;
   width: fit-content;
-  padding: 6px 12px;
+  max-width: 100%;
+  padding: 7px 12px;
   border: 1px solid var(--site-rule);
   font-size: var(--site-note);
   color: var(--site-ink);
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .tease-status-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--site-accent);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--site-accent) 18%, transparent);
 }
-.tease-status-sep {
-  color: var(--site-muted);
-}
+.tease-status-sep { color: var(--site-muted); }
 
 .tease-hero-frame {
   border: 1px solid var(--site-rule);
@@ -72,54 +72,44 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
   padding: 12px 16px;
   border-top: 1px solid var(--site-rule);
 }
-.tease-hero-caption {
-  font-size: var(--site-note);
-  color: var(--site-muted);
-}
+.tease-hero-caption { font-size: var(--site-note); color: var(--site-muted); line-height: 1.4; }
 
 .tease-cta-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 14px;
+  min-height: 38px;
+  padding: 0 15px;
   background: var(--site-accent);
   color: #ffffff;
   font-size: var(--site-note);
   font-weight: 500;
+  white-space: nowrap;
   transition: opacity 160ms ease;
 }
-.tease-cta-primary:hover {
-  opacity: 0.88;
-}
+.tease-cta-primary:hover { opacity: 0.88; }
 
-.tease-launch-strip {
-  display: grid;
-  gap: 12px;
-  padding-top: 4px;
-}
+.tease-launch-strip { display: grid; gap: 12px; padding-top: 4px; }
 .tease-cta-large {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: fit-content;
-  min-height: 44px;
-  padding: 0 20px;
+  min-height: 46px;
+  padding: 10px 20px;
   background: var(--site-ink);
   color: var(--site-paper);
   font-size: 1rem;
   font-weight: 500;
   letter-spacing: -0.01em;
+  text-align: center;
   transition: background-color 160ms ease, color 160ms ease;
 }
-.tease-cta-large:hover {
-  background: var(--site-accent);
-  color: #ffffff;
-}
+.tease-cta-large:hover { background: var(--site-accent); color: #ffffff; }
 
 .tease-quick-chips {
   display: flex;
@@ -129,39 +119,26 @@
 .tease-quick-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--site-rule);
   color: var(--site-body);
   font-size: var(--site-note);
+  white-space: nowrap;
   transition: border-color 150ms ease, color 150ms ease;
 }
-.tease-quick-chip:hover {
-  border-color: var(--site-accent);
-  color: var(--site-accent);
-}
+.tease-quick-chip:hover { border-color: var(--site-accent); color: var(--site-accent); }
 
 /* Eight Atoms Live 3D Cycles Showcase */
-.tease-atoms-box {
-  display: grid;
-  gap: 16px;
-}
-
-.tease-atom-3d {
-  border: 1px solid var(--site-rule);
-  background: var(--site-surface);
-}
+.tease-atoms-box { display: grid; gap: 16px; }
+.tease-atom-3d { border: 1px solid var(--site-rule); background: var(--site-surface); }
 .tease-atom-3d-stage {
   position: relative;
   width: 100%;
-  height: clamp(230px, 34vw, 320px);
+  height: clamp(210px, 34vw, 320px);
   background: radial-gradient(circle at 25% 45%, color-mix(in srgb, var(--site-ink) 5%, var(--site-paper)), var(--site-paper));
 }
-.tease-atom-3d-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
+.tease-atom-3d-canvas { display: block; width: 100%; height: 100%; }
 .tease-atom-3d-divider {
   position: absolute;
   top: 16px;
@@ -176,110 +153,51 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border-top: 1px solid var(--site-rule);
 }
-.tease-atom-cap {
-  display: grid;
-  gap: 3px;
-  padding: 12px 16px;
-}
-.tease-atom-cap + .tease-atom-cap {
-  border-left: 1px solid var(--site-rule);
-}
-.tease-cap-k {
-  font-size: var(--site-note);
-  color: var(--site-muted);
-}
-.tease-atom-cap.is-working .tease-cap-k {
-  color: var(--site-accent);
-}
-.tease-atom-cap strong {
-  font-size: 1.05rem;
-  font-weight: 500;
-  color: var(--site-ink);
-}
+.tease-atom-cap { display: grid; gap: 3px; padding: 12px 16px; }
+.tease-atom-cap + .tease-atom-cap { border-left: 1px solid var(--site-rule); }
+.tease-cap-k { font-size: var(--site-note); color: var(--site-muted); }
+.tease-atom-cap.is-working .tease-cap-k { color: var(--site-accent); }
+.tease-atom-cap strong { font-size: 1.02rem; font-weight: 500; color: var(--site-ink); line-height: 1.3; }
 .tease-atom-3d-fallback {
   display: grid;
   place-items: center;
-  height: 260px;
+  height: 240px;
   border: 1px solid var(--site-rule);
   color: var(--site-muted);
   font-size: var(--site-note);
 }
 
-.tease-atom-meta {
-  display: grid;
-  gap: 10px;
-}
+.tease-atom-meta { display: grid; gap: 10px; }
 .tease-atom-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 14px;
+  gap: 4px 14px;
   font-size: 1rem;
   line-height: 1.5;
   color: var(--site-body);
 }
-.tease-meta-k {
-  min-width: 11.5rem;
-  font-size: var(--site-note);
-  color: var(--site-muted);
-}
-.tease-code {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 0.92rem;
-  color: var(--site-ink);
-}
-.tease-atom-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding-top: 6px;
-}
-.tease-atom-note {
-  padding: 12px 14px;
-  border: 1px solid var(--site-rule);
-}
-.tease-atom-note.is-ok {
-  border-left: 2px solid var(--site-accent);
-}
-.tease-atom-note p {
-  margin: 4px 0 0;
-  font-size: var(--site-note);
-  line-height: 1.5;
-  color: var(--site-body);
-}
-.tease-atom-foot {
-  padding-top: 4px;
-}
+.tease-meta-k { min-width: 11rem; font-size: var(--site-note); color: var(--site-muted); }
+.tease-code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.92rem; color: var(--site-ink); }
+.tease-atom-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-top: 6px; }
+.tease-atom-note { padding: 12px 14px; border: 1px solid var(--site-rule); }
+.tease-atom-note.is-ok { border-left: 2px solid var(--site-accent); }
+.tease-atom-note p { margin: 4px 0 0; font-size: var(--site-note); line-height: 1.5; color: var(--site-body); }
+.tease-atom-foot { padding-top: 4px; }
 
 /* Physics Showcase */
-.tease-physics-box {
-  display: grid;
-  gap: 10px;
-}
-.tease-physics-frame {
-  border: 1px solid var(--site-rule);
-  overflow: hidden;
-  background: var(--site-surface);
-}
-.tease-physics-frame img {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-}
+.tease-physics-box { display: grid; gap: 10px; }
+.tease-physics-frame { border: 1px solid var(--site-rule); overflow: hidden; background: var(--site-surface); }
+.tease-physics-frame img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
 .tease-physics-strip {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 6px 16px;
+  gap: 4px 16px;
   font-size: var(--site-note);
   color: var(--site-muted);
 }
-.tease-physics-strip strong {
-  color: var(--site-ink);
-  font-weight: 500;
-}
+.tease-physics-strip strong { color: var(--site-ink); font-weight: 500; }
 
 /* Benchmark Pillars Grid */
 .tease-regimes-grid {
@@ -301,32 +219,69 @@
   color: var(--site-ink);
   font-variant-numeric: tabular-nums;
 }
-.tease-pillar:first-child .tease-pillar-num {
-  color: var(--site-accent);
+.tease-pillar:first-child .tease-pillar-num { color: var(--site-accent); }
+.tease-pillar-label { margin-top: 6px; font-size: 1rem; font-weight: 500; color: var(--site-ink); }
+.tease-pillar-note { margin: 6px 0 0; font-size: var(--site-note); line-height: 1.48; color: var(--site-muted); }
+
+/* Continual Streams Progression Track */
+.tease-streams-track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--site-rule);
+  border-left: 1px solid var(--site-rule);
 }
-.tease-pillar-label {
-  margin-top: 6px;
-  font-size: 1rem;
-  font-weight: 500;
-  color: var(--site-ink);
+.tease-stream-card {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 15px 13px;
+  border-right: 1px solid var(--site-rule);
+  border-bottom: 1px solid var(--site-rule);
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
-.tease-pillar-note {
-  margin: 6px 0 0;
-  font-size: var(--site-note);
-  line-height: 1.48;
+.tease-stream-card:hover { background: color-mix(in srgb, var(--site-accent) 6%, var(--site-paper)); }
+.tease-stream-card[data-active] {
+  background: color-mix(in srgb, var(--site-accent) 10%, var(--site-paper));
+  box-shadow: inset 0 2px 0 0 var(--site-accent);
+}
+.tease-stream-code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
   color: var(--site-muted);
 }
+.tease-stream-card[data-active] .tease-stream-code,
+.tease-stream-card[data-passed] .tease-stream-code { color: var(--site-accent); }
+.tease-stream-card strong { font-size: 0.98rem; font-weight: 500; color: var(--site-ink); }
+.tease-stream-card p { margin: 0; font-size: var(--site-note); line-height: 1.42; color: var(--site-muted); }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
+  .tease-regimes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tease-streams-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .tease-hero-bar { flex-direction: column; align-items: stretch; padding: 12px; }
+  .tease-cta-primary,
+  .tease-cta-large { width: 100%; min-height: 44px; }
+
+  .tease-quick-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tease-quick-chips::-webkit-scrollbar { display: none; }
+
+  .tease-atom-3d-stage { height: 195px; }
+  .tease-atom-3d-captions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tease-atom-cap { padding: 10px 11px; }
+  .tease-atom-cap strong { font-size: 0.92rem; }
+  .tease-cap-k { font-size: 12px; }
+
+  .tease-atom-row { flex-direction: column; gap: 2px; }
+  .tease-meta-k { min-width: 0; }
   .tease-atom-grid,
-  .tease-regimes-grid {
-    grid-template-columns: 1fr;
-  }
-  .tease-atom-3d-captions {
-    grid-template-columns: 1fr;
-  }
-  .tease-atom-cap + .tease-atom-cap {
-    border-left: 0;
-    border-top: 1px solid var(--site-rule);
-  }
+  .tease-regimes-grid,
+  .tease-streams-track { grid-template-columns: 1fr; }
 }

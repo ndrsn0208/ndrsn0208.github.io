@@ -158,7 +158,12 @@ export default function AtomPair3D({ atom }: Props) {
       const w = Math.max(2, wrap.clientWidth)
       const h = Math.max(2, wrap.clientHeight)
       const half = Math.floor(w / 2)
-      cam.aspect = Math.max(0.4, half / h)
+      const asp = Math.max(0.42, half / h)
+      cam.aspect = asp
+      // Pull camera smoothly back on narrow mobile viewports so objects never clip horizontally
+      const zoom = asp < 1.0 ? Math.min(1.65, 1.02 / asp) : 1.0
+      cam.position.set(0.0, 0.62 * zoom, 1.56 * zoom)
+      cam.lookAt(0, 0, 0)
       cam.updateProjectionMatrix()
 
       renderer.setViewport(0, 0, half, h)

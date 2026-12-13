@@ -9,7 +9,7 @@ const AtomPair3D = lazy(() => import('./play/AtomPair3D'))
 const STUDIO_PREVIEWS = [
   {
     src: '/blog-assets/tease/visuals/contain.webp',
-    alt: 'Live English Human-Play Studio showing atom/contain/00_S with water basin, buoyancy cylinder, upturned steel helmet, and perforated colander lures',
+    alt: 'Live studio workbench showing atom/contain/00_S with water basin, buoyancy cylinder, upturned steel helmet, and perforated colander lures',
     caption: 'atom/contain/00_S · Upturned steel helmet vs. perforated colander and holed flowerpot',
     sceneId: 'atom/contain/00_S',
   },
@@ -28,12 +28,13 @@ const STUDIO_PREVIEWS = [
 ] as const
 
 const QUICK_LAUNCH = [
-  { label: 'Contain · Steel Helmet', scene: 'atom/contain/00_S' },
-  { label: 'Pound · Unsolvable None()', scene: 'atom/pound/01_N' },
-  { label: 'Tie & 42 cm Reach', scene: 'atom/tie_hook_high/00_S' },
-  { label: 'k=4 Causal Chain', scene: 'composite/k4/000' },
-  { label: 'k=8 Reach-Lash #01', scene: 'composite/k8/000' },
-  { label: 'All-Physics Sandbox', scene: 'slice/all_physics' },
+  { label: 'Contain · Steel Helmet', to: '/blog/tease/play/?scene=atom%2Fcontain%2F00_S' },
+  { label: 'Pound · Unsolvable None()', to: '/blog/tease/play/?scene=atom%2Fpound%2F01_N' },
+  { label: 'Tie & 42 cm Reach', to: '/blog/tease/play/?scene=atom%2Ftie_hook_high%2F00_S' },
+  { label: 'k=4 Causal Chain', to: '/blog/tease/play/?scene=composite%2Fk4%2F000' },
+  { label: 'k=8 Reach-Lash #01', to: '/blog/tease/play/?scene=composite%2Fk8%2F000' },
+  { label: 'Continual Stream #1', to: '/blog/tease/play/?scene=atom%2Fpoke_direct%2F04_N&stream=stream_01' },
+  { label: 'All-Physics Sandbox', to: '/blog/tease/play/?scene=slice%2Fall_physics' },
 ] as const
 
 const ATOM_SPECS = [
@@ -112,7 +113,7 @@ const PHYSICS_STATIONS = [
   },
   {
     src: '/blog-assets/tease/visuals/fluid.webp',
-    alt: 'Real-time 3D flowing water pouring into buoyancy cylinder and leaking from colander',
+    alt: 'Real-time 3D flowing water pouring into buoyancy cylinder and floating cork to rim',
     metric: '3D PBF water & Archimedes buoyancy',
     detail: 'Continuous fluid transfer · porous drain-hole leak physics',
   },
@@ -131,12 +132,20 @@ const PHYSICS_STATIONS = [
 ] as const
 
 const BENCHMARK_PILLARS = [
+  { figure: '455', label: 'Playable 3D tables', note: '5 sandboxes, 240 paired atoms, and 210 multi-step chains — every single one playable online.' },
   { figure: '391', label: 'Blender Cycles PBR assets', note: 'Everyday non-typical tools, broken typical lures, and containers with baked PBR maps.' },
   { figure: '47', label: 'Sculpted mechanisms', note: 'Urns, tins, waxed crocks, radiator alcoves, narrow pipes, buoyancy tubes, and high stands.' },
   { figure: '240', label: 'Paired atom tables', note: 'Matched solvable (_S) and unsolvable (_N) tables across all 8 physical affordances.' },
   { figure: '210', label: 'Causal chains (k = 2..8)', note: 'Unique-atom DAG compositions where every intermediate tool is physically sealed upstream.' },
-  { figure: '8 × 8', label: 'Continual streams', note: 'Multi-stage test-time adaptation tracks revisiting affordances across fresh visual objects.' },
-  { figure: '5-pass', label: 'Physics & shortcut audit', note: 'Automated verification of geometry clearance, IK reach, airtight sealing, and zero leaks.' },
+  { figure: '8 × 8', label: 'Continual streams', note: 'Progressive multi-stage streams testing physical transfer across changing visual objects.' },
+] as const
+
+const STREAM_STAGES = [
+  { code: 'S1', title: 'Atoms & None()', desc: 'Non-typical single-step primitives + matched unsolvable traps', scene: 'atom/poke_direct/04_N' },
+  { code: 'S2', title: 'Craft-Use', desc: 'Trimming branches or freeing tools before downstream pipe/lever actions', scene: 'composite/k4/008' },
+  { code: 'S3', title: '42 cm Reach-Lash', desc: 'Ceiling-limited high perches demanding coaxial rope lashing', scene: 'composite/k3/010' },
+  { code: 'S4–S7', title: 'k = 2 → k = 8', desc: 'Deepening multi-container DAG chains combining up to all 8 atoms', scene: 'composite/k8/000' },
+  { code: 'S8', title: 'Mixed Transfer', desc: 'Unseen object pairings & abstention calibration without forgetting', scene: 'composite/k8/012' },
 ] as const
 
 function StudioExhibit({ lead }: { lead: boolean }) {
@@ -150,7 +159,7 @@ function StudioExhibit({ lead }: { lead: boolean }) {
               <span className="tease-status-dot" aria-hidden="true" />
               <span>Under active development</span>
               <span className="tease-status-sep" aria-hidden="true">·</span>
-              <span>Interactive 3D Human-Play preview open now</span>
+              <span>All 455 tables &amp; 8 streams playable live</span>
             </div>
 
             <div className="tease-hero-frame">
@@ -165,15 +174,11 @@ function StudioExhibit({ lead }: { lead: boolean }) {
 
             <div className="tease-launch-strip">
               <Link className="tease-cta-large" to="/blog/tease/play/">
-                Open Full 3D Human-Play Studio (25 curated tables)
+                Open Full 3D Human-Play Studio (455 tables · 8 streams)
               </Link>
               <div className="tease-quick-chips" role="group" aria-label="Quick-jump playable tables">
                 {QUICK_LAUNCH.map(item => (
-                  <Link
-                    key={item.scene}
-                    className="tease-quick-chip"
-                    to={`/blog/tease/play/?scene=${encodeURIComponent(item.scene)}`}
-                  >
+                  <Link key={item.to} className="tease-quick-chip" to={item.to}>
                     {item.label}
                   </Link>
                 ))}
@@ -267,12 +272,37 @@ function RegimesExhibit() {
   )
 }
 
+function StreamsExhibit() {
+  return (
+    <Exhibit id="streams" spec={teaseEssay.exhibits.streams} essay={teaseEssay} dwell={3600}>
+      {({ step }) => (
+        <div className="tease-streams-track">
+          {STREAM_STAGES.map((st, idx) => (
+            <Link
+              key={st.code}
+              to={`/blog/tease/play/?scene=${encodeURIComponent(st.scene)}&stream=stream_01`}
+              className="tease-stream-card"
+              data-active={idx === step || undefined}
+              data-passed={idx < step || undefined}
+            >
+              <span className="tease-stream-code">{st.code}</span>
+              <strong>{st.title}</strong>
+              <p>{st.desc}</p>
+            </Link>
+          ))}
+        </div>
+      )}
+    </Exhibit>
+  )
+}
+
 export function drawTease(id: string, lead: boolean): ReactNode {
   switch (id) {
     case 'studio': return <StudioExhibit lead={lead} />
     case 'atoms': return <AtomsExhibit />
     case 'physics': return <PhysicsExhibit />
     case 'regimes': return <RegimesExhibit />
+    case 'streams': return <StreamsExhibit />
     default: return null
   }
 }

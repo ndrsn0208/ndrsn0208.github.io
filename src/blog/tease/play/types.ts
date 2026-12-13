@@ -192,7 +192,37 @@ export interface PlayCatalogIndex {
   version: string
   full_benchmark_stats: Record<string, number>
   playable_count: number
+  stream_count?: number
   scenes: CatalogSceneEntry[]
+}
+
+export interface ContinualStage {
+  stage: number
+  title_en: string
+  title_zh: string
+  table_ids: string[]
+}
+
+export interface ContinualStream {
+  stream_id: string
+  title_en: string
+  title_zh: string
+  stages: ContinualStage[]
+}
+
+export interface ContinualStreamsManifest {
+  streams: ContinualStream[]
+}
+
+export interface ActionHistoryItem {
+  turn: number
+  verb: string
+  summary_en: string
+  summary_zh: string
+  ok: boolean
+  impulseNs?: number
+  torqueNm?: number
+  tempC?: number
 }
 
 export interface AtomShowcaseAsset {
