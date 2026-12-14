@@ -514,12 +514,12 @@ export function makeWaterNormalTexture(): THREE.CanvasTexture {
     for (let x = 0; x < sz; x++) {
       const u = (x / sz) * Math.PI * 2
       const v = (y / sz) * Math.PI * 2
-      const dx = Math.cos(u * 4 + v * 2) * 0.25 + Math.cos(u * 7 - v * 5) * 0.14
-      const dy = Math.sin(v * 4 - u * 3) * 0.25 + Math.sin(u * 6 + v * 7) * 0.14
+      const dx = Math.cos(u * 4 + v * 2) * 0.36 + Math.cos(u * 7 - v * 5) * 0.22 + Math.sin(u * 3 + v * 6) * 0.14
+      const dy = Math.sin(v * 4 - u * 3) * 0.36 + Math.sin(u * 6 + v * 7) * 0.22 + Math.cos(u * 5 - v * 3) * 0.14
       const i = (y * sz + x) * 4
-      img.data[i] = Math.floor((dx * 0.5 + 0.5) * 255)
-      img.data[i + 1] = Math.floor((dy * 0.5 + 0.5) * 255)
-      img.data[i + 2] = 248
+      img.data[i] = Math.max(0, Math.min(255, Math.floor((dx * 0.5 + 0.5) * 255)))
+      img.data[i + 1] = Math.max(0, Math.min(255, Math.floor((dy * 0.5 + 0.5) * 255)))
+      img.data[i + 2] = 240
       img.data[i + 3] = 255
     }
   }
@@ -527,7 +527,7 @@ export function makeWaterNormalTexture(): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c)
   t.wrapS = THREE.RepeatWrapping
   t.wrapT = THREE.RepeatWrapping
-  t.repeat.set(2, 2)
+  t.repeat.set(2.5, 2.5)
   return t
 }
 

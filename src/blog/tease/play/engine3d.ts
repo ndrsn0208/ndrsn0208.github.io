@@ -44,6 +44,100 @@ interface DropParticle {
   maxLife: number
 }
 
+interface VfxSprite {
+  sprite: THREE.Sprite
+  vel: THREE.Vector3
+  life: number
+  maxLife: number
+  s0: number
+  s1: number
+  op0: number
+  grav: number
+}
+
+interface VfxRing {
+  mesh: THREE.Mesh
+  life: number
+  maxLife: number
+  r0: number
+  r1: number
+  op0: number
+}
+
+interface HeatSourceRig {
+  light: THREE.PointLight
+  flameRig: THREE.Group
+  outer?: THREE.Mesh
+  inner?: THREE.Mesh
+  glow?: THREE.Sprite
+  halo?: THREE.Sprite
+  asmId: string
+  bodyName: string
+  tipLocal3: THREE.Vector3
+  isFlame: boolean
+}
+
+interface FrostSource {
+  asmId: string
+  bodyName: string
+}
+
+function makeWaterCausticTexture(): THREE.CanvasTexture {
+  const sz = 256
+  const c = document.createElement('canvas')
+  c.width = sz
+  c.height = sz
+  const ctx = c.getContext('2d')!
+  const img = ctx.createImageData(sz, sz)
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      const u = (x / sz) * Math.PI * 2
+      const v = (y / sz) * Math.PI * 2
+      const w1 = Math.sin(u * 3 + Math.cos(v * 2)) * Math.cos(v * 3 - Math.sin(u * 2))
+      const w2 = Math.sin(u * 5 - v * 4) * 0.5 + Math.cos(u * 2 + v * 5) * 0.5
+      const ridge = Math.pow(Math.max(0, 1.0 - Math.abs(w1 + w2 * 0.45)), 3.2)
+      const val = Math.min(255, Math.floor(ridge * 255))
+      const i = (y * sz + x) * 4
+      img.data[i] = Math.min(255, 165 + Math.floor(val * 0.35))
+      img.data[i + 1] = Math.min(255, 224 + Math.floor(val * 0.12))
+      img.data[i + 2] = 255
+      img.data[i + 3] = Math.min(220, Math.floor(val * 0.78))
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.repeat.set(2.0, 2.0)
+  return t
+}
+
+function makeSoftGlowTexture(): THREE.CanvasTexture {
+  const sz = 64
+  const c = document.createElement('canvas')
+  c.width = sz
+  c.height = sz
+  const ctx = c.getContext('2d')!
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30)
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)')
+  g.addColorStop(0.35, 'rgba(255,255,255,0.68)')
+  g.addColorStop(0.72, 'rgba(255,255,255,0.18)')
+  g.addColorStop(1.0, 'rgba(255,255,255,0.0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, sz, sz)
+  return new THREE.CanvasTexture(c)
+}
+
+function makeTeardropFlameGeo(rBase: number, height: number): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = []
+  const steps = 14
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const r = rBase * Math.sin(Math.pow(t, 0.58) * Math.PI) * (1.0 - 0.32 * t)
+    pts.push(new THREE.Vector2(Math.max(0.0002, r), t * height))
+  }
+  return new THREE.LatheGeometry(pts, 14)
+}
+
 interface ActiveLash {
   frontAsm: string
   backAsm: string
@@ -163,14 +257,26 @@ export class TeaseWorkbench3D {
   private asmMetaMap = new Map<string, AssemblyMeta>()
   private asmBodyList = new Map<string, string[]>()
   private wettableMats = new Map<string, THREE.MeshPhysicalMaterial>()
-  private vesselWaterMeshes = new Map<string, { mesh: THREE.Mesh; info: VesselRenderInfo }>()
+  private vesselWaterMeshes = new Map<string, { mesh: THREE.Mesh; capMesh: THREE.Mesh; info: VesselRenderInfo }>()
   private contactShadows = new Map<string, THREE.Mesh>()
   private ceilingRing: THREE.Mesh | null = null
-  private heatLights: THREE.PointLight[] = []
+  private heatSources: HeatSourceRig[] = []
+  private frostSources: FrostSource[] = []
+  private vfxGroup = new THREE.Group()
+  private vfxParticles: VfxSprite[] = []
+  private vfxRings: VfxRing[] = []
+  private vfxEmitAcc = 0
+  private vfxRippleAcc = 0
+  private lastAmbientRenderMs = 0
 
   private contactShadowTex = makeContactShadowTexture()
   private contactShadowGeo = new THREE.PlaneGeometry(1, 1)
   private waterNormalTex = makeWaterNormalTexture()
+  private waterCausticTex = makeWaterCausticTexture()
+  private softGlowTex = makeSoftGlowTexture()
+  private flameOuterGeo = makeTeardropFlameGeo(0.021, 0.074)
+  private flameInnerGeo = makeTeardropFlameGeo(0.0115, 0.046)
+  private vfxRingGeo = new THREE.RingGeometry(0.72, 1.0, 28)
   private dropGeo = new THREE.SphereGeometry(0.0085, 8, 6)
   private drops: DropParticle[] = []
   private ballistics: BallisticBody[] = []
@@ -184,7 +290,6 @@ export class TeaseWorkbench3D {
   private disposed = false
   private renderDirty = true
   private shadowDirty = true
-  private lastActivityMs = performance.now()
   private lastBadgePushMs = 0
   private lastFrameMs = performance.now()
   private busy = false
@@ -246,6 +351,7 @@ export class TeaseWorkbench3D {
     this.scene.add(this.pandaGroup)
     this.scene.add(this.dripGroup)
     this.scene.add(this.ropeGroup)
+    this.scene.add(this.vfxGroup)
 
     this.resize()
     this.bindEvents()
@@ -274,7 +380,6 @@ export class TeaseWorkbench3D {
   private touch(shadows = false): void {
     this.renderDirty = true
     if (shadows) this.shadowDirty = true
-    this.lastActivityMs = performance.now()
   }
 
   private buildStudioStage(): void {
@@ -609,7 +714,7 @@ export class TeaseWorkbench3D {
     const hHalfTan = Math.tan(vFovRad / 2) * aspect
     // Compute exact horizontal fit distance for portrait phones/tablets so ALL objects stay cleanly inside view!
     const isPortrait = aspect < 1.05
-    const fitDist = isPortrait ? Math.min(6.2, Math.max(2.9, (1.44 / hHalfTan) * 1.12)) : 1.95
+    const fitDist = isPortrait ? Math.min(6.8, Math.max(3.3, (1.58 / hHalfTan) * 1.18)) : 1.95
     if (this.frontGantryBeam) this.frontGantryBeam.visible = !isPortrait && preset !== 'top'
 
     if (preset === 'top') {
@@ -652,8 +757,22 @@ export class TeaseWorkbench3D {
     while (this.ropeGroup.children.length) this.ropeGroup.remove(this.ropeGroup.children[0])
     while (this.worldRoot.children.length) this.worldRoot.remove(this.worldRoot.children[0])
     while (this.contactShadowGroup.children.length) this.contactShadowGroup.remove(this.contactShadowGroup.children[0])
-    for (const l of this.heatLights) this.scene.remove(l)
-    this.heatLights = []
+    for (const hs of this.heatSources) {
+      this.scene.remove(hs.light)
+      this.vfxGroup.remove(hs.flameRig)
+    }
+    this.heatSources = []
+    this.frostSources = []
+    for (const p of this.vfxParticles) {
+      this.vfxGroup.remove(p.sprite)
+      p.sprite.material.dispose()
+    }
+    this.vfxParticles = []
+    for (const r of this.vfxRings) {
+      this.vfxGroup.remove(r.mesh)
+      ;(r.mesh.material as THREE.Material).dispose()
+    }
+    this.vfxRings = []
     if (this.ceilingRing) {
       this.scene.remove(this.ceilingRing)
       this.ceilingRing = null
@@ -756,53 +875,133 @@ export class TeaseWorkbench3D {
         this.contactShadows.set(b.body, sh)
       }
 
-      // Warm point light for glowing heat sources
+      // Warm flickering firelight + live 3D flame rig for active heat sources!
       const asm = this.asmMetaMap.get(b.asm_id)
       if (b.part_id === 'body' && asm?.capabilities.is_heat) {
-        const pl = new THREE.PointLight(0xff8e36, 0.55, 0.55)
-        pl.position.set(grp.position.x, grp.position.y + 0.09, grp.position.z)
+        const isWand = Boolean(asm.capabilities.is_wand_heat)
+        const pl = new THREE.PointLight(isWand ? 0xff6228 : 0xff9434, isWand ? 0.92 : 1.32, 0.78, 1.8)
+        const tl = asm.tip_local ?? [0, 0, 0.075]
+        const tipLocal3 = mjToThreePos(tl, new THREE.Vector3())
+        const tipW = tipLocal3.clone().applyQuaternion(grp.quaternion).add(grp.position)
+        pl.position.copy(tipW)
         this.scene.add(pl)
-        this.heatLights.push(pl)
+
+        const flameRig = new THREE.Group()
+        flameRig.userData.isVfxMesh = true
+        flameRig.position.copy(tipW)
+        const rig: HeatSourceRig = {
+          light: pl,
+          flameRig,
+          asmId: b.asm_id,
+          bodyName: b.body,
+          tipLocal3,
+          isFlame: !isWand,
+        }
+        const outer = new THREE.Mesh(
+          this.flameOuterGeo,
+          new THREE.MeshBasicMaterial({
+            color: isWand ? 0xff4608 : 0xff520a,
+            transparent: true,
+            opacity: isWand ? 0.86 : 0.90,
+            depthWrite: false,
+            blending: THREE.NormalBlending,
+            side: THREE.DoubleSide,
+          }),
+        )
+        const inner = new THREE.Mesh(
+          this.flameInnerGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xffdc55,
+            transparent: true,
+            opacity: 0.94,
+            depthWrite: false,
+            blending: THREE.NormalBlending,
+            side: THREE.DoubleSide,
+          }),
+        )
+        inner.position.y = 0.004
+        const glow = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.softGlowTex,
+            color: 0xff7b1c,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            blending: THREE.NormalBlending,
+          }),
+        )
+        glow.position.y = isWand ? 0.018 : 0.026
+        glow.scale.setScalar(isWand ? 0.072 : 0.098)
+        flameRig.add(outer, inner, glow)
+        rig.outer = outer
+        rig.inner = inner
+        rig.glow = glow
+        this.vfxGroup.add(flameRig)
+        this.heatSources.push(rig)
+      }
+      // Subtle cold sinking frost mist on ice / frozen mechanisms
+      if (b.part_id === 'body' && asm?.category === 'mechanism' && /ice|frozen|frost|iced/i.test(b.asm_id)) {
+        this.frostSources.push({ asmId: b.asm_id, bodyName: b.body })
       }
     }
 
-    // Build translucent 3D water volumes for basins & cylinders
+    // Build translucent 3D water volumes + animated specular caustic surface caps for basins & cylinders
     const vessels = man.init_frame.fluid_state?.vessels ?? {}
     for (const [vname, vinfo] of Object.entries(vessels)) {
       const parentGrp = this.bodyGroups.get(vname)
       if (!parentGrp) continue
-      const geo =
-        vinfo.kind === 'box_basin'
-          ? new THREE.BoxGeometry((vinfo.hx ?? 0.12) * 1.96, 1.0, (vinfo.hy ?? 0.09) * 1.96)
-          : new THREE.CylinderGeometry((vinfo.r_in ?? 0.048) * 0.95, (vinfo.r_in ?? 0.048) * 0.95, 1.0, 32)
+      const isBasin = vinfo.kind === 'box_basin'
+      const geo = isBasin
+        ? new THREE.BoxGeometry((vinfo.hx ?? 0.12) * 1.96, 1.0, (vinfo.hy ?? 0.09) * 1.96)
+        : new THREE.CylinderGeometry((vinfo.r_in ?? 0.048) * 0.95, (vinfo.r_in ?? 0.048) * 0.95, 1.0, 32)
       const wMat = new THREE.MeshPhysicalMaterial({
-        color: 0xc2ecff,
+        color: 0xb6e8ff,
         roughness: 0.03,
         metalness: 0.0,
-        transmission: 0.9,
+        transmission: 0.88,
         ior: 1.333,
-        thickness: 0.14,
+        thickness: 0.16,
         normalMap: this.waterNormalTex,
-        normalScale: new THREE.Vector2(0.14, 0.14),
-        attenuationColor: new THREE.Color(0x1680b8),
-        attenuationDistance: 0.3,
+        normalScale: new THREE.Vector2(0.36, 0.36),
+        attenuationColor: new THREE.Color(0x0d78b5),
+        attenuationDistance: 0.28,
         clearcoat: 1.0,
         clearcoatRoughness: 0.02,
         transparent: true,
         opacity: 0.9,
-        envMapIntensity: 2.1,
+        envMapIntensity: 2.35,
       })
       const wMesh = new THREE.Mesh(geo, wMat)
       wMesh.userData.isWaterMesh = true
       wMesh.renderOrder = 2
+
+      const capGeo = isBasin
+        ? new THREE.PlaneGeometry((vinfo.hx ?? 0.12) * 1.93, (vinfo.hy ?? 0.09) * 1.93)
+        : new THREE.CircleGeometry((vinfo.r_in ?? 0.048) * 0.93, 32)
+      const capMat = new THREE.MeshBasicMaterial({
+        map: this.waterCausticTex,
+        color: 0xdaf4ff,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+      const capMesh = new THREE.Mesh(capGeo, capMat)
+      capMesh.rotation.x = -Math.PI / 2
+      capMesh.userData.isWaterMesh = true
+      capMesh.renderOrder = 3
+
       const h = vinfo.fill_z || 0
       wMesh.visible = h > 0.006 && vinfo.count >= 6
+      capMesh.visible = wMesh.visible
       if (wMesh.visible) {
         wMesh.scale.set(1, h, 1)
         wMesh.position.set(0, vinfo.z_floor + h * 0.5, 0)
+        capMesh.position.set(0, vinfo.z_floor + h + 0.0012, 0)
       }
-      parentGrp.add(wMesh)
-      this.vesselWaterMeshes.set(vname, { mesh: wMesh, info: { ...vinfo } })
+      parentGrp.add(wMesh, capMesh)
+      this.vesselWaterMeshes.set(vname, { mesh: wMesh, capMesh, info: { ...vinfo } })
     }
 
     // Cyan 42cm gripper ceiling ring on height-limited high-perch tables
@@ -872,9 +1071,11 @@ export class TeaseWorkbench3D {
       rec.info = { ...v0 }
       const h = v0.fill_z || 0
       rec.mesh.visible = h > 0.006 && v0.count >= 6
+      rec.capMesh.visible = rec.mesh.visible
       if (rec.mesh.visible) {
         rec.mesh.scale.set(1, h, 1)
         rec.mesh.position.set(0, v0.z_floor + h * 0.5, 0)
+        rec.capMesh.position.set(0, v0.z_floor + h + 0.0012, 0)
       }
     }
     for (const mat of this.wettableMats.values()) {
@@ -1025,6 +1226,71 @@ export class TeaseWorkbench3D {
     mesh.scale.setScalar(scale)
     this.dripGroup.add(mesh)
     this.drops.push({ mesh, vel: vel.clone(), floorY, life: 0, maxLife: 1.15 })
+  }
+
+  private spawnVfxSprite(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    colorHex: number,
+    s0: number,
+    s1: number,
+    op0: number,
+    maxLife: number,
+    additive = true,
+    grav = 0.0,
+  ): void {
+    if (this.vfxParticles.length > 180) return
+    const mat = new THREE.SpriteMaterial({
+      map: this.softGlowTex,
+      color: colorHex,
+      transparent: true,
+      opacity: op0,
+      depthWrite: false,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    })
+    const sprite = new THREE.Sprite(mat)
+    sprite.position.copy(pos)
+    sprite.scale.setScalar(s0)
+    sprite.renderOrder = 5
+    this.vfxGroup.add(sprite)
+    this.vfxParticles.push({ sprite, vel: vel.clone(), life: 0, maxLife, s0, s1, op0, grav })
+  }
+
+  private spawnWaterRipple(pos: THREE.Vector3, r0 = 0.015, r1 = 0.095, op0 = 0.42, maxLife = 1.05): void {
+    if (this.vfxRings.length > 28) return
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xd8f4ff,
+      transparent: true,
+      opacity: op0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const mesh = new THREE.Mesh(this.vfxRingGeo, mat)
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.copy(pos)
+    mesh.scale.setScalar(r0)
+    mesh.renderOrder = 4
+    this.vfxGroup.add(mesh)
+    this.vfxRings.push({ mesh, life: 0, maxLife, r0, r1, op0 })
+  }
+
+  private emitImpactBurst(origin: THREE.Vector3, colorHex: number, count = 14): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4
+      const spd = 0.25 + Math.random() * 0.55
+      this.spawnVfxSprite(
+        origin.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.04, Math.random() * 0.03, (Math.random() - 0.5) * 0.04)),
+        new THREE.Vector3(Math.cos(ang) * spd, 0.28 + Math.random() * 0.42, Math.sin(ang) * spd),
+        colorHex,
+        0.018,
+        0.004,
+        0.92,
+        0.42 + Math.random() * 0.28,
+        true,
+        -2.4,
+      )
+    }
   }
 
   private swingHingeLid(targetId: string, deg = 118): Promise<void> {
@@ -1185,6 +1451,7 @@ export class TeaseWorkbench3D {
 
     if (canBreak && !this.sim.shattered.has(targ.asm_id)) {
       this.sim.shattered.add(targ.asm_id)
+      this.emitImpactBurst(dstGrp.position.clone().add(new THREE.Vector3(0, 0.11, 0)), 0xe8f6ff, 18)
       for (const c of this.getPartsByRole(targ.asm_id, 'intact_cover')) c.visible = false
       const shards = this.getPartsByRole(targ.asm_id, 'shard')
       shards.forEach((sh, i) => {
@@ -1272,6 +1539,7 @@ export class TeaseWorkbench3D {
 
     if (canPry && !this.sim.opened.has(targ.asm_id)) {
       this.sim.opened.add(targ.asm_id)
+      this.emitImpactBurst(dstGrp.position.clone().add(new THREE.Vector3(0, 0.11, 0.06)), 0xffda88, 10)
       nails.forEach((n, i) => {
         this.launchBallistic(
           n,
@@ -1345,6 +1613,7 @@ export class TeaseWorkbench3D {
     const canCut = isSharp && mohs >= 3.5 && (straps.length > 0 || branches.length > 0)
 
     if (canCut) {
+      this.emitImpactBurst(dstGrp.position.clone().add(new THREE.Vector3(0, 0.11, 0)), 0xffe49c, 12)
       if (branches.length > 0) {
         this.sim.trimmed.add(targ.asm_id)
         branches.forEach((br, i) => {
@@ -1438,7 +1707,19 @@ export class TeaseWorkbench3D {
         if (Math.floor(u * 14) > dropTick && seals[0]) {
           dropTick = Math.floor(u * 14)
           const orig = seals[dropTick % seals.length].position.clone()
-          this.spawnDroplet(orig, new THREE.Vector3((Math.random() - 0.5) * 0.08, -0.1, 0.06), 0xd98a2b, 0.008, 0.85)
+          const isIce = /ice|frozen|frost/i.test(targ.asm_id)
+          this.spawnDroplet(orig, new THREE.Vector3((Math.random() - 0.5) * 0.08, -0.1, 0.06), isIce ? 0x62d4ff : 0xd98a2b, 0.008, 0.85)
+          this.spawnVfxSprite(
+            orig.clone().add(new THREE.Vector3(0, 0.02, 0)),
+            new THREE.Vector3((Math.random() - 0.5) * 0.05, 0.11 + Math.random() * 0.08, (Math.random() - 0.5) * 0.05),
+            0xf0f6ff,
+            0.026,
+            0.072,
+            0.36,
+            0.85,
+            false,
+            0.0,
+          )
         }
       })
       await this.swingHingeLid(targ.asm_id)
@@ -1552,13 +1833,30 @@ export class TeaseWorkbench3D {
             dstGrp.position.y + 0.05,
             1.05,
           )
+          if (pourTick % 4 === 0 && vesselRec) {
+            const sp = dstGrp.position.clone().add(new THREE.Vector3(0, vesselRec.info.z_floor + Math.max(0.02, vesselRec.info.fill_z) + 0.01, 0))
+            this.spawnWaterRipple(sp, 0.010, Math.min(0.056, (vesselRec.info.r_in ?? 0.048) * 0.92), 0.56, 0.65)
+            this.spawnVfxSprite(
+              sp,
+              new THREE.Vector3((Math.random() - 0.5) * 0.16, 0.18 + Math.random() * 0.14, (Math.random() - 0.5) * 0.16),
+              0xbbeeff,
+              0.014,
+              0.004,
+              0.85,
+              0.42,
+              true,
+              -2.6,
+            )
+          }
         }
         if (vesselRec) {
           const targetH = Math.max(vesselRec.info.fill_z, maxFillH)
           const curH = vesselRec.info.fill_z + (targetH - vesselRec.info.fill_z) * e
           vesselRec.mesh.visible = true
+          vesselRec.capMesh.visible = true
           vesselRec.mesh.scale.set(1, Math.max(0.01, curH), 1)
           vesselRec.mesh.position.set(0, vesselRec.info.z_floor + curH * 0.5, 0)
+          vesselRec.capMesh.position.set(0, vesselRec.info.z_floor + curH + 0.0012, 0)
           if (corkGrp) {
             const rise = 0.165 * e
             corkGrp.position.y = corkStartY + rise
@@ -2114,6 +2412,183 @@ export class TeaseWorkbench3D {
     return anyActive
   }
 
+  private stepLiveVfx(now: number, dt: number): boolean {
+    const t = now * 0.001
+    let active = false
+
+    // 1. Live water ripples, caustic surface shimmer & gentle meniscus heave
+    if (this.vesselWaterMeshes.size > 0) {
+      active = true
+      this.waterNormalTex.offset.x = (t * 0.14) % 1
+      this.waterNormalTex.offset.y = (t * 0.09 + Math.sin(t * 0.8) * 0.03) % 1
+      this.waterCausticTex.offset.x = (-t * 0.11) % 1
+      this.waterCausticTex.offset.y = (t * 0.07) % 1
+      if (!this.busy) {
+        for (const rec of this.vesselWaterMeshes.values()) {
+          if (!rec.mesh.visible) {
+            rec.capMesh.visible = false
+            continue
+          }
+          const baseH = rec.info.fill_z || 0.05
+          const wave = 0.0016 * Math.sin(t * 3.6 + baseH * 28.0)
+          const curH = Math.max(0.005, baseH + wave)
+          rec.mesh.scale.set(1, curH, 1)
+          rec.mesh.position.set(0, rec.info.z_floor + curH * 0.5, 0)
+          rec.capMesh.visible = true
+          rec.capMesh.position.set(0, rec.info.z_floor + curH + 0.0012, 0)
+          ;(rec.capMesh.material as THREE.MeshBasicMaterial).opacity = 0.34 + 0.10 * Math.sin(t * 2.9 + baseH * 15)
+        }
+      }
+      this.vfxRippleAcc += dt
+      if (this.vfxRippleAcc >= 0.72) {
+        this.vfxRippleAcc = 0
+        for (const [vname, rec] of this.vesselWaterMeshes.entries()) {
+          if (!rec.mesh.visible) continue
+          const grp = this.bodyGroups.get(vname)
+          if (!grp || !grp.visible) continue
+          const isBasin = rec.info.kind === 'box_basin'
+          const jx = isBasin ? (Math.random() - 0.5) * ((rec.info.hx ?? 0.12) * 1.1) : (Math.random() - 0.5) * ((rec.info.r_in ?? 0.045) * 0.6)
+          const jz = isBasin ? (Math.random() - 0.5) * ((rec.info.hy ?? 0.09) * 1.1) : (Math.random() - 0.5) * ((rec.info.r_in ?? 0.045) * 0.6)
+          const rPos = new THREE.Vector3(jx, rec.info.z_floor + (rec.info.fill_z || 0.05) + 0.0025, jz)
+            .applyQuaternion(grp.quaternion)
+            .add(grp.position)
+          this.spawnWaterRipple(rPos, 0.012, isBasin ? 0.088 : Math.min(0.045, (rec.info.r_in ?? 0.045) * 0.86), 0.34, 1.15)
+        }
+      }
+    }
+
+    // 2. Live flickering 3D flames, rising glowing embers, smoke wisps & cold frost vapor
+    this.vfxEmitAcc += dt
+    const shouldEmit = this.vfxEmitAcc >= 0.085
+    if (shouldEmit) this.vfxEmitAcc = 0
+
+    for (let idx = 0; idx < this.heatSources.length; idx++) {
+      const hs = this.heatSources[idx]
+      const grp = this.bodyGroups.get(hs.bodyName)
+      if (!grp) continue
+      const hostCid = this.sim.hostedNow[hs.asmId]
+      const hiddenInside = Boolean(hostCid && !this.isContainerUnlocked(hostCid))
+      hs.flameRig.visible = !hiddenInside && grp.visible
+      if (!hs.flameRig.visible) {
+        hs.light.intensity = 0
+        continue
+      }
+      active = true
+      const tipW = hs.tipLocal3.clone().applyQuaternion(grp.quaternion).add(grp.position)
+      hs.light.position.copy(tipW)
+      hs.flameRig.position.copy(tipW)
+
+      const ph = idx * 2.13
+      const flick = 1.0 + 0.18 * Math.sin(t * 17.5 + ph) + 0.11 * Math.sin(t * 29.3 + ph * 1.7)
+      hs.light.intensity = (hs.isFlame ? 1.32 : 0.96) * flick
+
+      if (hs.outer && hs.inner && hs.glow) {
+        const bs = hs.isFlame ? 1.0 : 0.74
+        const sy = bs * (0.86 + 0.34 * (0.5 + 0.5 * Math.sin(t * 15.2 + ph)) + 0.14 * Math.sin(t * 26.4 + ph))
+        const sx = bs * (0.90 + 0.18 * Math.cos(t * 19.1 + ph))
+        hs.outer.scale.set(sx, sy, sx)
+        hs.outer.rotation.z = 0.16 * Math.sin(t * 11.4 + ph)
+        hs.outer.rotation.x = 0.11 * Math.cos(t * 13.7 + ph)
+        hs.inner.scale.set(sx * 0.92, sy * 0.90, sx * 0.92)
+        hs.inner.rotation.z = hs.outer.rotation.z * 0.7
+        hs.glow.scale.setScalar(0.095 * bs * flick)
+      }
+
+      if (shouldEmit) {
+        if (Math.random() < 0.78) {
+          const ep = tipW.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.018, 0.028, (Math.random() - 0.5) * 0.018))
+          this.spawnVfxSprite(
+            ep,
+            new THREE.Vector3((Math.random() - 0.5) * 0.052, 0.15 + Math.random() * 0.14, (Math.random() - 0.5) * 0.052),
+            0xff5a08,
+            0.013,
+            0.003,
+            0.95,
+            0.78 + Math.random() * 0.45,
+            false,
+            0.0,
+          )
+        }
+        if (Math.random() < 0.48) {
+          const sp = tipW.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.020, 0.055, (Math.random() - 0.5) * 0.020))
+          this.spawnVfxSprite(
+            sp,
+            new THREE.Vector3((Math.random() - 0.5) * 0.032, 0.08 + Math.random() * 0.06, (Math.random() - 0.5) * 0.032),
+            0x8f8880,
+            0.028,
+            0.078,
+            0.22,
+            1.15 + Math.random() * 0.5,
+            false,
+            0.0,
+          )
+        }
+      }
+    }
+
+    if (this.frostSources.length > 0) {
+      active = true
+      if (shouldEmit) {
+        for (const fs of this.frostSources) {
+          if (this.isContainerUnlocked(fs.asmId)) continue
+          const grp = this.bodyGroups.get(fs.bodyName)
+          if (!grp || !grp.visible) continue
+          if (Math.random() < 0.56) {
+            const fp = grp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.16, 0.06 + Math.random() * 0.09, (Math.random() - 0.5) * 0.14))
+            this.spawnVfxSprite(
+              fp,
+              new THREE.Vector3((Math.random() - 0.5) * 0.030, -0.026 - Math.random() * 0.024, (Math.random() - 0.5) * 0.030),
+              0x7cd6ff,
+              0.048,
+              0.105,
+              0.34,
+              1.40 + Math.random() * 0.5,
+              false,
+              0.0,
+            )
+          }
+        }
+      }
+    }
+
+    // 3. Advance active VFX sprites & expanding water ripple rings
+    for (let i = this.vfxParticles.length - 1; i >= 0; i--) {
+      active = true
+      const p = this.vfxParticles[i]
+      p.life += dt
+      if (p.life >= p.maxLife) {
+        this.vfxGroup.remove(p.sprite)
+        p.sprite.material.dispose()
+        this.vfxParticles.splice(i, 1)
+        continue
+      }
+      const u = p.life / p.maxLife
+      p.vel.y += p.grav * dt
+      p.sprite.position.addScaledVector(p.vel, dt)
+      p.sprite.position.x += Math.sin(t * 5.0 + i) * 0.00035
+      p.sprite.scale.setScalar(p.s0 + (p.s1 - p.s0) * u)
+      const fade = u < 0.18 ? u / 0.18 : 1.0 - (u - 0.18) / 0.82
+      p.sprite.material.opacity = Math.max(0, p.op0 * fade)
+    }
+
+    for (let i = this.vfxRings.length - 1; i >= 0; i--) {
+      active = true
+      const r = this.vfxRings[i]
+      r.life += dt
+      if (r.life >= r.maxLife) {
+        this.vfxGroup.remove(r.mesh)
+        ;(r.mesh.material as THREE.Material).dispose()
+        this.vfxRings.splice(i, 1)
+        continue
+      }
+      const u = r.life / r.maxLife
+      r.mesh.scale.setScalar(r.r0 + (r.r1 - r.r0) * u)
+      ;(r.mesh.material as THREE.MeshBasicMaterial).opacity = r.op0 * (1.0 - u) * (1.0 - u)
+    }
+
+    return active
+  }
+
   private loop = (now: number): void => {
     if (this.disposed) return
     this.rafId = requestAnimationFrame(this.loop)
@@ -2125,15 +2600,24 @@ export class TeaseWorkbench3D {
     this.lastFrameMs = now
 
     const hasMotion = this.stepBallisticsAndDrops(dt)
-    const idleMs = now - this.lastActivityMs
-    const hasWater = this.vesselWaterMeshes.size > 0 && idleMs < 6000
     const ctrlChanged = this.controls.update()
+    const hasAmbient =
+      this.vesselWaterMeshes.size > 0 ||
+      this.heatSources.length > 0 ||
+      this.frostSources.length > 0 ||
+      this.vfxParticles.length > 0 ||
+      this.vfxRings.length > 0
 
-    if (hasMotion || hasWater || ctrlChanged || this.renderDirty || this.busy) {
-      if (hasWater) {
-        this.waterNormalTex.offset.x = (now * 0.00008) % 1
-        this.waterNormalTex.offset.y = (now * 0.00005) % 1
-      }
+    // Crisp 30fps live ambient water/fire/frost animation while visible; 60fps during action/orbit!
+    const needFast = hasMotion || ctrlChanged || this.renderDirty || this.busy
+    const vfxTickDue = hasAmbient && now - this.lastAmbientRenderMs >= (needFast ? 16 : 33)
+    let vfxActive = false
+    if (vfxTickDue || needFast) {
+      vfxActive = this.stepLiveVfx(now, dt)
+      if (vfxTickDue) this.lastAmbientRenderMs = now
+    }
+
+    if (needFast || (vfxTickDue && vfxActive)) {
       if (this.shadowDirty || hasMotion || this.busy) {
         this.renderer.shadowMap.needsUpdate = true
         this.shadowDirty = false
