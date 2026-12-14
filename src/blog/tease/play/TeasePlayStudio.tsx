@@ -90,6 +90,7 @@ export default function TeasePlayStudio() {
   const engineRef = useRef<TeaseWorkbench3D | null>(null)
 
   const [lang, setLang] = useState<Lang>('en')
+  const [camPreset, setCamPreset] = useState<'default' | 'top' | 'front'>('default')
   const [room, setRoom] = useState<RoomName>(() => {
     const r = searchParams.get('room') as RoomName | null
     return r && ROOM_OPTIONS.some(o => o.id === r) ? r : 'studio'
@@ -444,7 +445,7 @@ export default function TeasePlayStudio() {
             return (
               <div
                 key={b.asm_id}
-                className={`tp-badge ${role}`}
+                className={`tp-badge ${role} ${b.isWaterSource ? 'is-water' : ''}`}
                 style={{ transform: `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px) translate(-50%, -100%)` }}
               >
                 <button
@@ -554,11 +555,25 @@ export default function TeasePlayStudio() {
                 ))}
               </div>
               <div className="tp-cam-group tp-hide-md" role="group" aria-label="Camera presets">
-                <button type="button" onClick={() => engineRef.current?.setCameraPreset('default')}>3/4</button>
-                <button type="button" onClick={() => engineRef.current?.setCameraPreset('top')}>
+                <button
+                  type="button"
+                  data-active={camPreset === 'default' || undefined}
+                  onClick={() => { setCamPreset('default'); engineRef.current?.setCameraPreset('default') }}
+                >
+                  3/4
+                </button>
+                <button
+                  type="button"
+                  data-active={camPreset === 'top' || undefined}
+                  onClick={() => { setCamPreset('top'); engineRef.current?.setCameraPreset('top') }}
+                >
                   {lang === 'en' ? 'Top' : '俯视'}
                 </button>
-                <button type="button" onClick={() => engineRef.current?.setCameraPreset('front')}>
+                <button
+                  type="button"
+                  data-active={camPreset === 'front' || undefined}
+                  onClick={() => { setCamPreset('front'); engineRef.current?.setCameraPreset('front') }}
+                >
                   {lang === 'en' ? 'Front' : '正视'}
                 </button>
               </div>
@@ -613,11 +628,25 @@ export default function TeasePlayStudio() {
               <p className="tp-mission-goal">{lang === 'en' ? manifest.goal_en : manifest.goal_zh}</p>
               {missionExpanded && (
                 <div className="tp-mission-mobile-tools tp-show-sm">
-                  <button type="button" onClick={() => engineRef.current?.setCameraPreset('default')}>3/4</button>
-                  <button type="button" onClick={() => engineRef.current?.setCameraPreset('top')}>
+                  <button
+                    type="button"
+                    data-active={camPreset === 'default' || undefined}
+                    onClick={() => { setCamPreset('default'); engineRef.current?.setCameraPreset('default'); }}
+                  >
+                    3/4
+                  </button>
+                  <button
+                    type="button"
+                    data-active={camPreset === 'top' || undefined}
+                    onClick={() => { setCamPreset('top'); engineRef.current?.setCameraPreset('top'); }}
+                  >
                     {lang === 'en' ? 'Top' : '俯视'}
                   </button>
-                  <button type="button" onClick={() => engineRef.current?.setCameraPreset('front')}>
+                  <button
+                    type="button"
+                    data-active={camPreset === 'front' || undefined}
+                    onClick={() => { setCamPreset('front'); engineRef.current?.setCameraPreset('front'); }}
+                  >
                     {lang === 'en' ? 'Front' : '正视'}
                   </button>
                   <button type="button" onClick={handleReset}>{lang === 'en' ? 'Reset' : '重置'}</button>
@@ -692,7 +721,14 @@ export default function TeasePlayStudio() {
 
             <div className="tp-dock">
               <div className="tp-dock-slots">
-                <div className="tp-slot" data-filled={Boolean(slotAAsm) || undefined} data-role="a">
+                <button
+                  type="button"
+                  className="tp-slot"
+                  data-filled={Boolean(slotAAsm) || undefined}
+                  data-role="a"
+                  title={slotAAsm ? (lang === 'en' ? 'Click to clear Slot A' : '点击清除槽位 A') : undefined}
+                  onClick={() => { if (slotA) setSlotA(null) }}
+                >
                   <span className="tp-slot-k">A</span>
                   <span className="tp-slot-v">
                     {slotAAsm
@@ -701,9 +737,16 @@ export default function TeasePlayStudio() {
                         ? 'Tool'
                         : '工具 A'}
                   </span>
-                </div>
+                </button>
                 <span className="tp-arrow">→</span>
-                <div className="tp-slot" data-filled={Boolean(slotBAsm) || undefined} data-role="b">
+                <button
+                  type="button"
+                  className="tp-slot"
+                  data-filled={Boolean(slotBAsm) || undefined}
+                  data-role="b"
+                  title={slotBAsm ? (lang === 'en' ? 'Click to clear Slot B' : '点击清除槽位 B') : undefined}
+                  onClick={() => { if (slotB) setSlotB(null) }}
+                >
                   <span className="tp-slot-k">B</span>
                   <span className="tp-slot-v">
                     {slotBAsm
@@ -712,11 +755,18 @@ export default function TeasePlayStudio() {
                         ? 'Target'
                         : '目标 B'}
                   </span>
-                </div>
+                </button>
                 {(slotCAsm || verb === 'tie' || slotAAsm?.capabilities.is_rope) && (
                   <>
                     <span className="tp-arrow">+</span>
-                    <div className="tp-slot" data-filled={Boolean(slotCAsm) || undefined} data-role="c">
+                    <button
+                      type="button"
+                      className="tp-slot"
+                      data-filled={Boolean(slotCAsm) || undefined}
+                      data-role="c"
+                      title={slotCAsm ? (lang === 'en' ? 'Click to clear Slot C' : '点击清除槽位 C') : undefined}
+                      onClick={() => { if (slotC) setSlotC(null) }}
+                    >
                       <span className="tp-slot-k">C</span>
                       <span className="tp-slot-v">
                         {slotCAsm
@@ -725,7 +775,7 @@ export default function TeasePlayStudio() {
                             ? 'Rod'
                             : '延长杆'}
                       </span>
-                    </div>
+                    </button>
                   </>
                 )}
                 {inspectCandidateId && (
