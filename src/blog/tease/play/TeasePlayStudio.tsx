@@ -193,8 +193,17 @@ export default function TeasePlayStudio() {
       onReady: () => setLoading(false),
     })
     engineRef.current = engine
+    if (cleanMode) {
+      ;(window as unknown as Record<string, unknown>).__TEASE_THUMB__ = {
+        load: (slug: string) => engine.loadScene(slug),
+        snap: (q = 0.82) => engine.captureThumbnailWebP(q),
+      }
+    }
     if (room !== 'studio') void engine.setRoom(room)
     return () => {
+      if (cleanMode) {
+        delete (window as unknown as Record<string, unknown>).__TEASE_THUMB__
+      }
       engine.dispose()
       engineRef.current = null
     }
@@ -1147,16 +1156,26 @@ export default function TeasePlayStudio() {
                         data-done={Boolean(done) || undefined}
                         onClick={() => selectScene(sc.scene_id, null)}
                       >
-                        <div className="tp-sc-top">
-                          <span className="tp-sc-id">{sc.scene_id}</span>
-                          <span className="tp-sc-badges">
+                        <div className="tp-sc-thumb">
+                          <img
+                            src={`${PLAY_BASE}/thumbs/${sc.slug}.webp`}
+                            alt={lang === 'en' ? sc.title_en : sc.title_zh}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <div className="tp-sc-overlay">
                             {sc.is_negative && <span className="tp-tag-neg">None()</span>}
                             {sc.k_steps > 1 && <span className="tp-tag-k">k={sc.k_steps}</span>}
                             {done && <span className="tp-tag-done">✓</span>}
-                          </span>
+                          </div>
                         </div>
-                        <div className="tp-sc-title">{lang === 'en' ? sc.title_en : sc.title_zh}</div>
-                        <div className="tp-sc-goal">{lang === 'en' ? sc.goal_en : sc.goal_zh}</div>
+                        <div className="tp-sc-body">
+                          <div className="tp-sc-top">
+                            <span className="tp-sc-id">{sc.scene_id}</span>
+                          </div>
+                          <div className="tp-sc-title">{lang === 'en' ? sc.title_en : sc.title_zh}</div>
+                          <div className="tp-sc-goal">{lang === 'en' ? sc.goal_en : sc.goal_zh}</div>
+                        </div>
                       </button>
                     )
                   })}

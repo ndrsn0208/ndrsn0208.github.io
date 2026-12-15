@@ -1097,6 +1097,12 @@ export class TeaseWorkbench3D {
     return this.busy
   }
 
+  public captureThumbnailWebP(quality = 0.82): string {
+    this.controls.update()
+    this.renderer.render(this.scene, this.camera)
+    return this.renderer.domElement.toDataURL('image/webp', quality)
+  }
+
   private getAsmGroup(asmId: string, partId = 'body'): THREE.Group | null {
     return this.bodyGroups.get(`${asmId}__${partId}`) ?? null
   }
@@ -1294,29 +1300,33 @@ export class TeaseWorkbench3D {
   }
 
   private swingHingeLid(targetId: string, deg = 118): Promise<void> {
-    const lidGrp = this.getAsmGroup(targetId, 'lid')
-    const hmeta = this.manifest?.hinges[`${targetId}__lid`]
-    if (!lidGrp) return Promise.resolve()
-    const startPos = lidGrp.position.clone()
-    const startQuat = lidGrp.quaternion.clone()
+    const partNames = ['lid', 'lid_back'].filter(pn => Boolean(this.getAsmGroup(targetId, pn)))
+    if (partNames.length === 0) return Promise.resolve()
 
-    // Hinge axis & pivot in MuJoCo -> Three.js Y-up
-    const pivotLocal = hmeta ? mjToThreePos(hmeta.joint_pos) : new THREE.Vector3(0, 0, -0.07)
-    const axisLocal = hmeta ? mjToThreePos(hmeta.joint_axis).normalize() : new THREE.Vector3(1, 0, 0)
-    const pivotWorld = startPos.clone().add(pivotLocal.clone().applyQuaternion(startQuat))
-    const axisWorld = axisLocal.clone().applyQuaternion(startQuat).normalize()
-    const r0 = startPos.clone().sub(pivotWorld)
+    const specs = partNames.map(pn => {
+      const grp = this.getAsmGroup(targetId, pn)!
+      const hmeta = this.manifest?.hinges[`${targetId}__${pn}`]
+      const startPos = grp.position.clone()
+      const startQuat = grp.quaternion.clone()
+      const pivotLocal = hmeta ? mjToThreePos(hmeta.joint_pos) : new THREE.Vector3(0, 0, -0.07)
+      const axisLocal = hmeta ? mjToThreePos(hmeta.joint_axis).normalize() : new THREE.Vector3(1, 0, 0)
+      const pivotWorld = startPos.clone().add(pivotLocal.clone().applyQuaternion(startQuat))
+      const axisWorld = axisLocal.clone().applyQuaternion(startQuat).normalize()
+      const r0 = startPos.clone().sub(pivotWorld)
+      const targetRad = hmeta
+        ? Math.max(Math.abs(hmeta.joint_range[0]), Math.abs(hmeta.joint_range[1])) * (hmeta.joint_range[1] >= Math.abs(hmeta.joint_range[0]) ? 1 : -1) * 0.90
+        : -(deg * Math.PI) / 180
+      return { grp, startQuat, pivotWorld, axisWorld, r0, targetRad }
+    })
 
-    const targetRad = hmeta
-      ? Math.max(Math.abs(hmeta.joint_range[0]), Math.abs(hmeta.joint_range[1])) * (hmeta.joint_range[1] >= Math.abs(hmeta.joint_range[0]) ? 1 : -1) * 0.88
-      : -(deg * Math.PI) / 180
     const qRot = new THREE.Quaternion()
-
-    return this.animateDuration(520, u => {
-      const a = easeInOut(u) * targetRad
-      qRot.setFromAxisAngle(axisWorld, a)
-      lidGrp.position.copy(pivotWorld).add(r0.clone().applyQuaternion(qRot))
-      lidGrp.quaternion.copy(qRot).multiply(startQuat)
+    return this.animateDuration(540, u => {
+      const eu = easeInOut(u)
+      for (const s of specs) {
+        qRot.setFromAxisAngle(s.axisWorld, eu * s.targetRad)
+        s.grp.position.copy(s.pivotWorld).add(s.r0.clone().applyQuaternion(qRot))
+        s.grp.quaternion.copy(qRot).multiply(s.startQuat)
+      }
     })
   }
 
@@ -1593,24 +1603,58 @@ export class TeaseWorkbench3D {
 
     const p0 = tGrp.position.clone()
     const q0 = tGrp.quaternion.clone()
-    const left = dstGrp.position.clone().add(new THREE.Vector3(-0.08, 0.14, 0.05))
-    const right = dstGrp.position.clone().add(new THREE.Vector3(0.09, 0.12, -0.02))
-
-    await this.animateDuration(300, u => {
-      tGrp.position.lerpVectors(p0, left, easeInOut(u))
-      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
-    await this.animateDuration(260, u => {
-      tGrp.position.lerpVectors(left, right, easeInOut(u))
-      this.updateShadowForBody(`${tool.asm_id}__body`)
-    })
+    const isSplitWrap = Boolean(targ.capabilities.is_split_wrap)
+    const seamAxis = String(targ.capabilities.seam_axis || 'x')
+    const seamLen = Number(targ.capabilities.seam_len || 0.22)
+    const seamY = Number(targ.capabilities.seam_z || 0.12)
+    const halfS = Math.max(0.085, seamLen * 0.56)
+    const sliceOffset = seamAxis === 'y' ? new THREE.Vector3(0, 0, halfS) : new THREE.Vector3(halfS, 0, 0)
+    const left = isSplitWrap
+      ? dstGrp.position.clone().sub(sliceOffset).add(new THREE.Vector3(0, seamY + 0.025, 0))
+      : dstGrp.position.clone().add(new THREE.Vector3(-0.08, 0.14, 0.05))
+    const right = isSplitWrap
+      ? dstGrp.position.clone().add(sliceOffset).add(new THREE.Vector3(0, seamY + 0.025, 0))
+      : dstGrp.position.clone().add(new THREE.Vector3(0.09, 0.12, -0.02))
+    const qSlice = isSplitWrap
+      ? new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, seamAxis === 'y' ? Math.PI * 0.5 : 0, -0.45))
+      : q0.clone()
 
     const isSharp = Boolean(tool.capabilities.is_sharp)
     const mohs = tool.capabilities.hardness_mohs ?? 1.5
     const straps = this.getPartsByRole(targ.asm_id, 'strap')
     const branches = this.getPartsByRole(targ.asm_id, 'branch')
     const canCut = isSharp && mohs >= 3.5 && (straps.length > 0 || branches.length > 0)
+
+    await this.animateDuration(300, u => {
+      const eu = easeInOut(u)
+      tGrp.position.lerpVectors(p0, left, eu)
+      tGrp.quaternion.slerpQuaternions(q0, qSlice, eu)
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
+      this.updateShadowForBody(`${tool.asm_id}__body`)
+    })
+
+    // During longitudinal wrap slicing, snap off each tape/stitch progressively RIGHT as the blade passes over it!
+    const cutFired = new Set<number>()
+    await this.animateDuration(isSplitWrap ? 460 : 260, u => {
+      tGrp.position.lerpVectors(left, right, easeInOut(u))
+      this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
+      this.updateShadowForBody(`${tool.asm_id}__body`)
+      if (canCut && isSplitWrap && straps.length > 0) {
+        straps.forEach((st, i) => {
+          const thresh = (i + 0.5) / straps.length
+          if (u >= thresh && !cutFired.has(i)) {
+            cutFired.add(i)
+            this.emitImpactBurst(tGrp.position.clone(), 0xffe49c, 8)
+            this.launchBallistic(
+              st,
+              new THREE.Vector3((i % 2 ? 1 : -1) * 0.48, 0.58, 0.34),
+              new THREE.Vector3(6, -4, 5),
+              0.01,
+            )
+          }
+        })
+      }
+    })
 
     if (canCut) {
       this.emitImpactBurst(dstGrp.position.clone().add(new THREE.Vector3(0, 0.11, 0)), 0xffe49c, 12)
@@ -1628,21 +1672,33 @@ export class TeaseWorkbench3D {
       if (straps.length > 0 && !this.sim.opened.has(targ.asm_id)) {
         this.sim.opened.add(targ.asm_id)
         straps.forEach((st, i) => {
-          this.launchBallistic(
-            st,
-            new THREE.Vector3((i % 2 ? 1 : -1) * 0.5, 0.65, 0.35),
-            new THREE.Vector3(6, -4, 5),
-            0.01,
-          )
+          if (!cutFired.has(i)) {
+            this.launchBallistic(
+              st,
+              new THREE.Vector3((i % 2 ? 1 : -1) * 0.5, 0.65, 0.35),
+              new THREE.Vector3(6, -4, 5),
+              0.01,
+            )
+          }
         })
+        // Lift blade clear first so the dual halves of the sliced wrap unfold smoothly without touching the blade!
+        if (isSplitWrap) {
+          const clearPos = right.clone().add(new THREE.Vector3(0.06, 0.14, 0.08))
+          await this.animateDuration(180, u => {
+            tGrp.position.lerpVectors(right, clearPos, easeInOut(u))
+            this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
+          })
+        }
         await this.swingHingeLid(targ.asm_id)
         this.releaseHostedTools(targ.asm_id)
       }
     }
 
+    const retStart = tGrp.position.clone()
     await this.animateDuration(280, u => {
-      tGrp.position.lerpVectors(right, p0, easeInOut(u))
-      tGrp.quaternion.copy(q0)
+      const eu = easeInOut(u)
+      tGrp.position.lerpVectors(retStart, p0, eu)
+      tGrp.quaternion.slerpQuaternions(qSlice, q0, eu)
       this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
       this.updateShadowForBody(`${tool.asm_id}__body`)
     })
