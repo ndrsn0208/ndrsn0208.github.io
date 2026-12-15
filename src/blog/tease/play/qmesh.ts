@@ -373,28 +373,55 @@ export function getCyclesMaterial(m: DrawMeta, onTexLoad?: () => void): THREE.Ma
   } else if (m.mat_kind === 'glass' || m.mat_kind === 'ice' || m.mat_kind === 'liquid') {
     const isIce = m.mat_kind === 'ice'
     const isLiq = m.mat_kind === 'liquid'
-    const opts: THREE.MeshPhysicalMaterialParameters = {
-      color: isIce ? 0xeaf6ff : isLiq ? 0xdcf4ff : 0xffffff,
-      transmission: isIce ? 0.72 : isLiq ? 0.92 : Math.max(0.84, m.transmission ?? 0.88),
-      ior: m.ior || (isIce ? 1.31 : isLiq ? 1.333 : 1.52),
-      thickness: isIce ? 0.055 : 0.024,
-      roughness: isIce ? 0.2 : Math.max(0.02, Math.min(0.18, m.roughness ?? 0.04)),
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: isIce ? 0.14 : 0.025,
-      envMapIntensity: 1.85,
-      attenuationColor: new THREE.Color(isIce ? 0xc4e6ff : isLiq ? 0x56b4e6 : 0xf4faf8),
-      attenuationDistance: isIce ? 0.35 : 0.72,
-      transparent: true,
-      opacity: 1.0,
-      side: THREE.DoubleSide,
-    }
+    const opts: THREE.MeshPhysicalMaterialParameters = isIce
+      ? {
+          color: 0xeaf6ff,
+          transmission: 0.72,
+          ior: m.ior || 1.31,
+          thickness: 0.055,
+          roughness: 0.2,
+          metalness: 0.0,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.85,
+          attenuationColor: new THREE.Color(0xc4e6ff),
+          attenuationDistance: 0.35,
+          transparent: true,
+          opacity: 1.0,
+          side: THREE.DoubleSide,
+        }
+      : isLiq
+        ? {
+            color: 0x3ebeff,
+            roughness: 0.04,
+            metalness: 0.02,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.02,
+            envMapIntensity: 2.1,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }
+        : {
+            color: 0xf0f8ff,
+            roughness: Math.max(0.02, Math.min(0.14, m.roughness ?? 0.04)),
+            metalness: 0.05,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.02,
+            ior: m.ior || 1.52,
+            envMapIntensity: 2.15,
+            transparent: true,
+            opacity: 0.26,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }
     if (rgb && !isLiq) opts.map = rgb
     if (nrm) {
       opts.normalMap = nrm
       opts.normalScale = new THREE.Vector2(0.4, 0.4)
     }
-    if (tr) opts.transmissionMap = tr
+    if (tr && isIce) opts.transmissionMap = tr
     mat = new THREE.MeshPhysicalMaterial(opts)
   } else {
     const glossy = (m.roughness ?? 0.5) < 0.24
@@ -461,18 +488,19 @@ export function getPBRMaterial(matName: string, cloneUnique = false, onTexLoad?:
               ? 0xd91f38
               : 0xeaf8ff
     const isGem = matName.endsWith('_gem')
+    const useTrans = isGem || matName === 'ice'
     mat = new THREE.MeshPhysicalMaterial({
       color: colHex,
       roughness: Math.max(0.03, spec.roughness ?? 0.05),
-      metalness: spec.metalness || 0.0,
-      transmission: Math.min(0.92, spec.transmission ?? 0.85),
+      metalness: spec.metalness || 0.04,
+      transmission: useTrans ? Math.min(0.88, spec.transmission ?? 0.85) : 0.0,
       ior: spec.ior || 1.5,
       thickness: isGem ? 0.04 : 0.018,
       transparent: true,
-      opacity: isGem ? 0.9 : matName === 'ice' ? 0.72 : 0.34,
+      opacity: isGem ? 0.9 : matName === 'ice' ? 0.74 : 0.24,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 1.9,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 2.1,
       depthWrite: isGem,
     })
   } else {

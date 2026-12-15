@@ -156,6 +156,7 @@ interface SceneSimState {
   pulledOut: Set<string>
   highDropped: Set<string>
   trimmed: Set<string>
+  strapsCut: Set<string>
   hostedNow: Record<string, string>
   lashes: Map<string, ActiveLash>
   declaredNoneOk: boolean
@@ -370,6 +371,7 @@ export class TeaseWorkbench3D {
       pulledOut: new Set(),
       highDropped: new Set(),
       trimmed: new Set(),
+      strapsCut: new Set(),
       hostedNow: {},
       lashes: new Map(),
       declaredNoneOk: false,
@@ -955,20 +957,21 @@ export class TeaseWorkbench3D {
         ? new THREE.BoxGeometry((vinfo.hx ?? 0.12) * 1.96, 1.0, (vinfo.hy ?? 0.09) * 1.96)
         : new THREE.CylinderGeometry((vinfo.r_in ?? 0.048) * 0.95, (vinfo.r_in ?? 0.048) * 0.95, 1.0, 32)
       const wMat = new THREE.MeshPhysicalMaterial({
-        color: 0xb6e8ff,
-        roughness: 0.03,
-        metalness: 0.0,
-        transmission: 0.88,
+        color: 0x34b4f5,
+        emissive: 0x083d5e,
+        emissiveIntensity: 0.28,
+        roughness: 0.04,
+        metalness: 0.04,
+        transmission: 0.0,
         ior: 1.333,
-        thickness: 0.16,
         normalMap: this.waterNormalTex,
-        normalScale: new THREE.Vector2(0.36, 0.36),
-        attenuationColor: new THREE.Color(0x0d78b5),
-        attenuationDistance: 0.28,
+        normalScale: new THREE.Vector2(0.42, 0.42),
         clearcoat: 1.0,
         clearcoatRoughness: 0.02,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.62,
+        depthWrite: false,
+        side: THREE.DoubleSide,
         envMapIntensity: 2.35,
       })
       const wMesh = new THREE.Mesh(geo, wMat)
@@ -1151,6 +1154,19 @@ export class TeaseWorkbench3D {
     if (extraId || tool.capabilities.is_rope) return 'tie'
 
     const tc = tool.capabilities
+    const dlock = targ.capabilities.double_lock as string | undefined
+    if (dlock === 'quench_pry') {
+      if (!this.sim.bedWetted.has(targetId) && (tc.waterproof !== undefined || tc.is_vessel)) return 'contain'
+      return 'pry'
+    }
+    if (dlock === 'melt_pry') {
+      if (!this.sim.melted.has(targetId) && tc.is_heat) return 'heat'
+      return 'pry'
+    }
+    if (dlock === 'cut_pry') {
+      if (!this.sim.strapsCut.has(targetId) && tc.is_sharp) return 'cut'
+      return 'pry'
+    }
     const targParts = new Set((this.asmBodyList.get(targetId) ?? []).map(b => this.bodyMetaMap.get(b)?.part_id))
     const targRoles = new Set((this.asmBodyList.get(targetId) ?? []).map(b => this.bodyMetaMap.get(b)?.detachable_role))
 
@@ -1538,7 +1554,16 @@ export class TeaseWorkbench3D {
     const torque = tool.capabilities.yield_torque_nm ?? 2.0
     const nails = this.getPartsByRole(targ.asm_id, 'nail')
     const hasLid = Boolean(this.getAsmGroup(targ.asm_id, 'lid'))
-    const canPry = (nails.length > 0 || hasLid) && torque >= 18.0 && this.getPartsByRole(targ.asm_id, 'strap').length === 0 && this.getPartsByRole(targ.asm_id, 'wax').length === 0
+    const dlock = targ.capabilities.double_lock as string | undefined
+    const barrierBlocked =
+      (dlock === 'quench_pry' && !this.sim.bedWetted.has(targ.asm_id)) ||
+      (dlock === 'melt_pry' && !this.sim.melted.has(targ.asm_id)) ||
+      (dlock === 'cut_pry' && !this.sim.strapsCut.has(targ.asm_id))
+    const canPry =
+      !barrierBlocked &&
+      (nails.length > 0 || hasLid) &&
+      torque >= 18.0 &&
+      (Boolean(dlock) || (this.getPartsByRole(targ.asm_id, 'strap').length === 0 && this.getPartsByRole(targ.asm_id, 'wax').length === 0))
 
     await this.animateDuration(280, u => {
       const e = easeInOut(u)
@@ -1669,8 +1694,10 @@ export class TeaseWorkbench3D {
           )
         })
       }
-      if (straps.length > 0 && !this.sim.opened.has(targ.asm_id)) {
-        this.sim.opened.add(targ.asm_id)
+      if (straps.length > 0 && !this.sim.strapsCut.has(targ.asm_id)) {
+        this.sim.strapsCut.add(targ.asm_id)
+        const isDoubleLock = Boolean(targ.capabilities.double_lock)
+        if (!isDoubleLock) this.sim.opened.add(targ.asm_id)
         straps.forEach((st, i) => {
           if (!cutFired.has(i)) {
             this.launchBallistic(
@@ -1681,16 +1708,17 @@ export class TeaseWorkbench3D {
             )
           }
         })
-        // Lift blade clear first so the dual halves of the sliced wrap unfold smoothly without touching the blade!
-        if (isSplitWrap) {
-          const clearPos = right.clone().add(new THREE.Vector3(0.06, 0.14, 0.08))
-          await this.animateDuration(180, u => {
-            tGrp.position.lerpVectors(right, clearPos, easeInOut(u))
-            this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
-          })
+        if (!isDoubleLock) {
+          if (isSplitWrap) {
+            const clearPos = right.clone().add(new THREE.Vector3(0.06, 0.14, 0.08))
+            await this.animateDuration(180, u => {
+              tGrp.position.lerpVectors(right, clearPos, easeInOut(u))
+              this.moveGantryOverhead(tGrp.position.x, tGrp.position.z, tGrp.position.y)
+            })
+          }
+          await this.swingHingeLid(targ.asm_id)
+          this.releaseHostedTools(targ.asm_id)
         }
-        await this.swingHingeLid(targ.asm_id)
-        this.releaseHostedTools(targ.asm_id)
       }
     }
 
@@ -1751,7 +1779,8 @@ export class TeaseWorkbench3D {
 
     if (canMelt && !this.sim.melted.has(targ.asm_id)) {
       this.sim.melted.add(targ.asm_id)
-      this.sim.opened.add(targ.asm_id)
+      const isDoubleLock = Boolean(targ.capabilities.double_lock)
+      if (!isDoubleLock) this.sim.opened.add(targ.asm_id)
       this.sim.tempC = Math.min(heatC, 165)
       let dropTick = 0
       await this.animateDuration(780, u => {
@@ -1778,8 +1807,10 @@ export class TeaseWorkbench3D {
           )
         }
       })
-      await this.swingHingeLid(targ.asm_id)
-      this.releaseHostedTools(targ.asm_id)
+      if (!isDoubleLock) {
+        await this.swingHingeLid(targ.asm_id)
+        this.releaseHostedTools(targ.asm_id)
+      }
     } else {
       await this.animateDuration(360, () => {})
     }
