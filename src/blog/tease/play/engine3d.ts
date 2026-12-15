@@ -1983,9 +1983,10 @@ export class TeaseWorkbench3D {
     entry.y = Math.max(0.08, dstGrp.position.y)
 
     const hasBranches = this.getPartsByRole(tool.asm_id, 'branch').length > 0 && !this.sim.trimmed.has(tool.asm_id)
-    const torque = tool.capabilities.yield_torque_nm ?? 1.0
+    const isRope = Boolean(tool.capabilities.is_rope)
+    const torque = isRope ? 0.2 : (tool.capabilities.yield_torque_nm ?? 1.0)
     const lenM = tool.capabilities.length_m ?? 0.2
-    const canPoke = Boolean(ballGrp) && !hasBranches && torque >= 5.0 && lenM >= 0.45
+    const canPoke = Boolean(ballGrp) && !isRope && !hasBranches && torque >= 5.0 && lenM >= 0.45
 
     await this.animateDuration(320, u => {
       tGrp.position.lerpVectors(p0, entry, easeInOut(u))
