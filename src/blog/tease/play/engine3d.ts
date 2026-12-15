@@ -287,6 +287,7 @@ export class TeaseWorkbench3D {
   private callbacks: WorkbenchCallbacks
 
   private envDisp: (() => void) | null = null
+  private roomEnvCache = new Map<RoomName, { env: THREE.Texture; bg: THREE.Texture; dispose: () => void }>()
   private rafId = 0
   private disposed = false
   private renderDirty = true
@@ -502,7 +503,7 @@ export class TeaseWorkbench3D {
   public async setRoom(room: RoomName): Promise<void> {
     const gen = ++this.roomLoadGen
     this.currentRoom = room
-    const look = ROOM_LOOKS[room]
+    const look = ROOM_LOOKS[room] || ROOM_LOOKS.studio
     this.renderer.toneMappingExposure = look.exposure
     this.keyLight.color.setHex(look.keyHex)
     this.keyLight.intensity = look.keyInt
@@ -512,11 +513,14 @@ export class TeaseWorkbench3D {
     this.rimLight.intensity = look.rimInt
     this.scene.fog = new THREE.Fog(look.bgHex, 6.0, 15.0)
     try {
-      const buf = await loadRoomHdrBuffer(room)
+      let built = this.roomEnvCache.get(room)
+      if (!built) {
+        const buf = await loadRoomHdrBuffer(room)
+        if (this.disposed || gen !== this.roomLoadGen) return
+        built = buildHdrEnvTexture(this.renderer, buf)
+        this.roomEnvCache.set(room, built)
+      }
       if (this.disposed || gen !== this.roomLoadGen) return
-      this.envDisp?.()
-      const built = buildHdrEnvTexture(this.renderer, buf)
-      this.envDisp = built.dispose
       this.scene.environment = built.env
       const scExt = this.scene as THREE.Scene & {
         environmentIntensity?: number
@@ -2745,6 +2749,8 @@ export class TeaseWorkbench3D {
     this.clearWorld()
     this.controls.dispose()
     this.envDisp?.()
+    for (const cached of this.roomEnvCache.values()) cached.dispose()
+    this.roomEnvCache.clear()
     this.renderer.dispose()
     this.attachInspectorCanvas(null)
   }

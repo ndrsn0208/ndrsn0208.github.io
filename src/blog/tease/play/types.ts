@@ -155,6 +155,8 @@ export interface PlaySceneManifest {
   goal_zh: string
   split: 'sandbox' | 'atom' | 'composite' | string
   subtype: string
+  topology?: string
+  room?: RoomName
   family: string
   k_steps: number
   hand_max_z: number
@@ -181,6 +183,8 @@ export interface CatalogSceneEntry {
   slug: string
   split: string
   subtype: string
+  topology?: string
+  room?: RoomName
   family: string
   k_steps: number
   is_negative: boolean

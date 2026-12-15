@@ -60,6 +60,15 @@ const ATOM_FAMILIES = [
 
 const K_FILTERS = ['all', '2', '3', '4', '5', '6', '7', '8'] as const
 
+const TOPO_LABELS: Record<string, { en: string; zh: string }> = {
+  fork_join_lash: { en: 'Fork-Join', zh: '多分支汇聚' },
+  mid_pipe_unlock: { en: 'Pipe-Unlock', zh: '管内出工具' },
+  mid_high_drop: { en: 'High-Drop', zh: '高架落工具' },
+  compound_double_lock: { en: 'Double-Lock', zh: '双锁机关' },
+  multi_goal_parallel: { en: 'Dual-Goal', zh: '双目标并行' },
+  linear_chain: { en: 'Chain', zh: '嵌套链' },
+}
+
 function readProgress(): Record<string, ProgressEntry> {
   try {
     return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}') as Record<string, ProgressEntry>
@@ -196,6 +205,7 @@ export default function TeasePlayStudio() {
     if (cleanMode) {
       ;(window as unknown as Record<string, unknown>).__TEASE_THUMB__ = {
         load: (slug: string) => engine.loadScene(slug),
+        setRoom: (r: RoomName) => engine.setRoom(r),
         snap: (q = 0.82) => engine.captureThumbnailWebP(q),
       }
     }
@@ -233,6 +243,10 @@ export default function TeasePlayStudio() {
       .then(man => {
         if (!alive) return
         setManifest(man)
+        if (!cleanMode && man.room) {
+          setRoom(man.room)
+          void engineRef.current?.setRoom(man.room)
+        }
         setLoading(false)
       })
       .catch(err => {
@@ -1158,13 +1172,16 @@ export default function TeasePlayStudio() {
                       >
                         <div className="tp-sc-thumb">
                           <img
-                            src={`${PLAY_BASE}/thumbs/${sc.slug}.webp`}
+                            src={`${PLAY_BASE}/thumbs/${sc.slug}.webp?v=20261215v3`}
                             alt={lang === 'en' ? sc.title_en : sc.title_zh}
                             loading="lazy"
                             decoding="async"
                           />
                           <div className="tp-sc-overlay">
                             {sc.is_negative && <span className="tp-tag-neg">None()</span>}
+                            {sc.topology && TOPO_LABELS[sc.topology] && (
+                              <span className="tp-tag-k">{lang === 'en' ? TOPO_LABELS[sc.topology].en : TOPO_LABELS[sc.topology].zh}</span>
+                            )}
                             {sc.k_steps > 1 && <span className="tp-tag-k">k={sc.k_steps}</span>}
                             {done && <span className="tp-tag-done">✓</span>}
                           </div>
