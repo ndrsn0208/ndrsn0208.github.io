@@ -451,7 +451,7 @@
       "arxivUrl": "https://arxiv.org/abs/2605.07076",
       "arxivHtmlUrl": "https://arxiv.org/html/2605.07076",
       "arxivHtmlAvailable": true,
-      "pdfUrl": "https://ndrsn0208.github.io/papers/self-consolidating-language-models.pdf?v=f1a0ae9a9212",
+      "pdfUrl": "https://ndrsn0208.github.io/papers/self-consolidating-language-models.pdf?v=7c39de7edb32",
       "summary": "SCoL is a post-training framework in which a language model learns to generate textual update instructions that specify which of its own Transformer layers to update for the current context. It is trained with meta-reinforcement learning over an evolving model state. On SQuAD, SCoL improves both acquisition and retention over every evaluated baseline. On LongBench v2, it is meta-trained only on short contexts, outperforms the evaluated baselines on short contexts, and generalizes to longer contexts, where it outperforms in-context methods.",
       "tldr": "SCoL post-trains an LLM via meta-RL to emit textual instructions selecting which Transformer layers to LoRA-update from streaming context, balancing acquisition against forgetting.",
       "tags": [
@@ -501,7 +501,7 @@
         "Anant Gupta"
       ],
       "publicationDate": "2026-05-08",
-      "url": "https://ndrsn0208.github.io/papers/self-consolidating-language-models.pdf?v=f1a0ae9a9212"
+      "url": "https://ndrsn0208.github.io/papers/self-consolidating-language-models.pdf?v=7c39de7edb32"
     },
     {
       "id": "test-time-compositional-generalization-diffusion-2026",

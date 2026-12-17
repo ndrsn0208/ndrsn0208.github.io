@@ -579,9 +579,12 @@ Scientific contracts:
 Three preprints are served from `/papers/`, each with its BibTeX and version
 metadata next to it:
 
-- `self-consolidating-language-models.pdf`: the ICLR 2027 version of the paper,
-  signed and set in the template of the LeAH paper (2026-11-13). It replaced the
-  earlier Folio edition.
+- `self-consolidating-language-models.pdf`: the December 2026 edition of the
+  paper, signed and set in the template of the LeAH paper (2026-12-17). It
+  replaced the November 2026 edition. Every number is the same as in that
+  edition. The main text now carries the New York Times stream and the
+  Llama-3.1-8B-Instruct and Qwen3.8-27B results, and LongBench v2 passages
+  above 32k tokens are in its Appendix C.3.
 - `test-time-compositional-generalization.pdf`: the ICLR 2027 version of the
   compositional diffusion paper, signed, in the same template.
 - `learning-to-adapt-harnesses.pdf`: the LeAH manuscript. The same file stays at
